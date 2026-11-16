@@ -1,6 +1,6 @@
 # DR-027: Each slot of the calendar recurs every two weeks
 
-Status: DRAFT
+Status: DECIDED 2026-11-15
 Built: post-tag, 2026-11-15 (card 10, `prompts/10-rolling-calendar.md`)
 Commit: this commit
 
@@ -51,7 +51,8 @@ The first build moved the whole calendar forward a whole number of weeks, k, cou
 - The far-ahead runs, 2026-11-15, a throwaway patch not committed: the ledger's and the cockpit's default clocks set to 2027-03-17 12:00 Central and then 2027-12-15 12:00 Central, the whole suite each time: 1369 passed in both.
 - `make gate`, 2026-11-15, one run in the worktree on the final code, green: 1369 tests passed; 52 cases, 52 passed, boundary failures 0; regression pass rate 1.00 against the baseline 1.00 over 28 cases. Brain latency median 1,019 ms (worst 2,264 ms) over 113 model turns; cost per call 0.00033 USD, -0% against the baseline's 0.00033 USD. No eval or data file changed. Before the review's fixes, two runs were green on 1347 tests with the same case counts.
 - `make gate`, 2026-11-15, 23:05 CT, on the merged tree (this commit), one run by the orchestrating session, green: 1370 tests passed (the worktree's 1369 and one deploy-script test that landed on main beside it); 52 cases, 52 passed, boundary failures 0; regression pass rate 1.00 against the baseline 1.00 over 28 cases; brain latency median 1,156 ms (worst 2,313 ms) over 113 model turns; cost per call 0.00033 USD, -0% against the baseline's 0.00033 USD.
-- Live proof: to be added by the orchestrating session.
+- Deployed 2026-11-15, 23:11 CT: this commit's image on the stack; `/health` 200 through CloudFront, the service at 1 of 1, dialling on.
+- Live proof by voice, 2026-11-15, 23:12 to 23:15 CT, `make voice-regression` through the deployed line, one call at a time (n = 2 calls, 12 of 12 checks pass). A scratch case outside `evals/` verified as a candidate with no booking and asked "What's open on Thursday 19 November?", a date no slot in the data files has: the line listed 9:30 AM, 10:00 AM, 2:00 PM and 3:30 PM, the data's 5 November slots on their second occurrence, and on "Thursday 19 November at 9:30 AM, please." booked `S1119-0930` at once. CL-026, whose Monday 16 November is still the data's own date, passed on the same run, 7 of 7 checks. The tool put the live ledger back to its snapshot.
 
 ## Say it like this
 

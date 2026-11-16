@@ -1,7 +1,7 @@
 # Prompt card 10: each slot of the calendar recurs every two weeks
 
 Work item: the line is kept running on AWS as a showcase, and its interview calendar is synthetic: 40 first-round slots in `data/slots.yaml` and the recruiters' interview slots in `data/roles.yaml`, 5 to 18 November 2026. The ledger offers only slots that start after now, so after 18 November 2026 at 3:30 PM Central the line has nothing to book and every booking call ends in a hand-off. The data files regenerate byte for byte from a seed (DR-009) and the eval cases name fixed dates at a pinned clock (`EVAL_CLOCK`), so the dates in the files cannot change. The ledger reads each slot at its current occurrence instead.
-Record: `docs/decisions/DR-027-the-calendar-rolls.md` (DRAFT). The spec line comes first (AGENTS.md rule 2): spec section 3, beside `list_open_slots`. No eval case is added or changed (rule 4): at the eval clock the calendar is the data's as written.
+Record: `docs/decisions/DR-027-the-calendar-rolls.md`. The spec line comes first (AGENTS.md rule 2): spec section 3, beside `list_open_slots`. No eval case is added or changed (rule 4): at the eval clock the calendar is the data's as written.
 
 ## Paste this
 
