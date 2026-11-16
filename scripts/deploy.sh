@@ -45,7 +45,10 @@ case "${1:?step}" in
     tag="$(registry)/candidate-line:$(sha)"
     docker buildx build --platform linux/arm64 --load -t "candidate-line:$(sha)" "$REPO" 2>&1 | tail -3
     docker tag "candidate-line:$(sha)" "$tag"
-    docker push "$tag" 2>&1 | mask | tail -2
+    # A pipe would hide docker's exit status, and a client whose registry login has lapsed gets a 403 here: the
+    # step says so and stops, and never prints "pushed" for an image that is not in the registry.
+    out="$(docker push "$tag" 2>&1)" || { printf '%s\n' "$out" | mask | tail -3; echo "push failed; if it says 403, run deploy.sh ecr to log the docker client in again"; exit 1; }
+    printf '%s\n' "$out" | mask | tail -2
     echo "pushed candidate-line:$(sha)" ;;
   secrets)
     # The outbound call's three secrets (DR-025 section 19) and the probe's number (DR-026). Each is checked for its
@@ -69,10 +72,14 @@ case "${1:?step}" in
     for name in INTAKE_SIGNING_KEY OUTBOUND_ALLOWED_NUMBERS TWILIO_LINE_NUMBER TWILIO_PROBE_NUMBER; do aws secretsmanager describe-secret --profile "$ADMIN" --region "$REGION" --secret-id "candidate-line/$name" >/dev/null 2>&1 || { echo "candidate-line/$name is not in Secrets Manager: run deploy.sh secrets first, or the task cannot start"; exit 2; }; done
     pl="$(aws ec2 describe-managed-prefix-lists --profile "$ADMIN" --region "$REGION" --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing --query 'PrefixLists[0].PrefixListId' --output text)"
     echo "cloudfront prefix list: $pl"
+    # cloudformation deploy keeps the stack's last value for a parameter the command does not name, so a new
+    # Default in the template alone would never reach the budget. The stop is read from the template and passed.
+    stop="$(awk '/^  BudgetStopUsd:/{f=1} f && /Default:/{print $2; exit}' "$TEMPLATE")"
+    printf '%s' "$stop" | grep -Eq '^[0-9]+$' || { echo "no BudgetStopUsd default in the template"; exit 2; }
     aws cloudformation deploy --profile "$ADMIN" --region "$REGION" --stack-name "$STACK" --template-file "$TEMPLATE" \
       --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
       --parameter-overrides ImageUri="$(registry)/candidate-line:$(sha)" OperatorEmail="$OPERATOR_EMAIL" CloudFrontPrefixListId="$pl" \
-        PublicBaseUrl="${PUBLIC_BASE_URL:-}" OutboundEnabled="${OUTBOUND_ENABLED:-0}" 2>&1 | mask | tail -5 ;;
+        PublicBaseUrl="${PUBLIC_BASE_URL:-}" OutboundEnabled="${OUTBOUND_ENABLED:-0}" BudgetStopUsd="$stop" 2>&1 | mask | tail -5 ;;
   url)
     aws cloudformation describe-stacks --profile "$ADMIN" --region "$REGION" --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='CloudFrontDomain'].OutputValue" --output text ;;
   status)

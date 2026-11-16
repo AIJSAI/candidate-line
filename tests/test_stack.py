@@ -179,3 +179,16 @@ def test_the_probe_number_reaches_the_task_as_a_secret_reference_and_the_deploy_
     assert 'printf \'%s\' "$probe" | grep -Eq "$E164" ||' in stored
     assert "TWILIO_LINE_NUMBER TWILIO_PROBE_NUMBER; do store_secret" in stored
     assert "TWILIO_PROBE_NUMBER; do aws secretsmanager describe-secret" in _step("stack")
+
+
+def test_the_stack_step_passes_the_templates_budget_stop_and_the_push_step_stops_on_a_failed_push() -> None:
+    """Found at the deploy of 2026-11-15: `cloudformation deploy` keeps the stack's last value for a parameter the
+    command does not name, so the template's new Default (55) would have left the budget at 45; and the push step
+    piped docker's output, so a 403 from a lapsed registry login still printed "pushed"."""
+    stack = _step("stack")
+    assert "awk '/^  BudgetStopUsd:/{f=1} f && /Default:/{print $2; exit}' \"$TEMPLATE\"" in stack
+    assert 'BudgetStopUsd="$stop"' in stack
+    assert str(_template()["Parameters"]["BudgetStopUsd"]["Default"]) == "55"
+    push = _step("push")
+    assert 'out="$(docker push "$tag" 2>&1)" || {' in push and "exit 1" in push
+    assert 'docker push "$tag" 2>&1 | mask' not in push
