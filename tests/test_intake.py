@@ -485,7 +485,10 @@ def test_an_unreadable_state_file_holds_intake_at_503_until_an_operator_restores
     [aside] = list(tmp_path.glob("state.json.bad-*"))
     assert line.contacts.number("ACME-1000") is None and not line.contacts.path.exists()
     assert "the state file was set aside" in caplog.text
-    assert fictional(143) not in caplog.text and fictional(143)[-4:] not in caplog.text
+    # The set-aside file's name carries a clock stamp, which holds the number's last four digits at 01:43 or
+    # :43:01 and the like; the log is read without that name.
+    logged = caplog.text.replace(aside.name, "")
+    assert fictional(143) not in logged and fictional(143)[-4:] not in logged
     restarted = Line(tmp_path)  # a new process: the set-aside file on disk still holds intake
     assert restarted.post(body()).status_code == 503
     aside.write_text(kept, encoding="utf-8")
