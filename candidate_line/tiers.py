@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from candidate_line.escalation import SCREENING_HAND_OFF, Escalation, record_link, trace_link
+from candidate_line.escalation import SCREENING_HAND_OFF, Escalation, is_probe_call, record_link, trace_link
 from candidate_line.persona import (
     HOLD_LIMIT_LINE,
     KILL_LINE,
@@ -155,6 +155,9 @@ def escalation(
         trace_url=trace_link(base, ctx.call_id),
         caller=caller,
         record_url=record_link(base, record_code) if record_code else None,
+        # Held from the channel when the call is a probe's: its id, or the flag the phone set when the number in or
+        # out was TWILIO_PROBE_NUMBER (DR-026).
+        probe=is_probe_call(ctx.call_id) or ctx.data.get("probe_call") is True,
     )
 
 

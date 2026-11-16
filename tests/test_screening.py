@@ -400,7 +400,7 @@ def test_after_the_met_line_the_applicant_books_only_the_roles_recruiters_open_s
     assert "error" in json.loads(ctx.history[-2].tool_results[0].content)
     booked, _ = turn(
         ctx,
-        "The first one.",
+        "Thursday at nine, the first one.",  # its day and time, so it books at once (spec 3.3)
         asks(("book_slot", {"slot_id": "S1105-0900"})),
         said("Booked, Thursday at 9 AM."),
     )

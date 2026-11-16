@@ -48,8 +48,8 @@ case "${1:?step}" in
     docker push "$tag" 2>&1 | mask | tail -2
     echo "pushed candidate-line:$(sha)" ;;
   secrets)
-    # The outbound call's three secrets (DR-025 section 19). Each is checked for its shape first, without being
-    # printed, so the task never starts on a malformed allow-list or a short key.
+    # The outbound call's three secrets (DR-025 section 19) and the probe's number (DR-026). Each is checked for its
+    # shape first, without being printed, so the task never starts on a malformed allow-list or a short key.
     key="$(keychain INTAKE_SIGNING_KEY)" || key=""
     [ "${#key}" -ge 32 ] || { echo "INTAKE_SIGNING_KEY must be at least 32 characters (make secret NAME=INTAKE_SIGNING_KEY); nothing stored"; exit 2; }
     allowed="$(keychain OUTBOUND_ALLOWED_NUMBERS)" || allowed=""
@@ -57,14 +57,16 @@ case "${1:?step}" in
     [ -n "$allowed" ] || { echo "OUTBOUND_ALLOWED_NUMBERS is empty; nothing stored"; exit 2; }
     line="$(keychain TWILIO_LINE_NUMBER)" || line=""
     printf '%s' "$line" | grep -Eq "$E164" || { echo "TWILIO_LINE_NUMBER must be one E.164 US number; nothing stored"; exit 2; }
-    unset key allowed line
-    for name in INTAKE_SIGNING_KEY OUTBOUND_ALLOWED_NUMBERS TWILIO_LINE_NUMBER; do store_secret "$name"; done ;;
+    probe="$(keychain TWILIO_PROBE_NUMBER)" || probe=""
+    printf '%s' "$probe" | grep -Eq "$E164" || { echo "TWILIO_PROBE_NUMBER must be one E.164 US number; nothing stored"; exit 2; }
+    unset key allowed line probe
+    for name in INTAKE_SIGNING_KEY OUTBOUND_ALLOWED_NUMBERS TWILIO_LINE_NUMBER TWILIO_PROBE_NUMBER; do store_secret "$name"; done ;;
   stack)
     [ -n "$OPERATOR_EMAIL" ] || { echo "set OPERATOR_EMAIL in the environment for the stack step"; exit 2; }
-    # The task references the outbound call's three secrets whatever OutboundEnabled says, and ECS cannot start a task
-    # whose secret reference is missing: with MinimumHealthyPercent 0 the old task stops first, so a stack deployed
-    # before `deploy.sh secrets` would take the inbound line down too.
-    for name in INTAKE_SIGNING_KEY OUTBOUND_ALLOWED_NUMBERS TWILIO_LINE_NUMBER; do aws secretsmanager describe-secret --profile "$ADMIN" --region "$REGION" --secret-id "candidate-line/$name" >/dev/null 2>&1 || { echo "candidate-line/$name is not in Secrets Manager: run deploy.sh secrets first, or the task cannot start"; exit 2; }; done
+    # The task references the outbound call's three secrets and the probe's number whatever OutboundEnabled says, and
+    # ECS cannot start a task whose secret reference is missing: with MinimumHealthyPercent 0 the old task stops
+    # first, so a stack deployed before `deploy.sh secrets` would take the inbound line down too.
+    for name in INTAKE_SIGNING_KEY OUTBOUND_ALLOWED_NUMBERS TWILIO_LINE_NUMBER TWILIO_PROBE_NUMBER; do aws secretsmanager describe-secret --profile "$ADMIN" --region "$REGION" --secret-id "candidate-line/$name" >/dev/null 2>&1 || { echo "candidate-line/$name is not in Secrets Manager: run deploy.sh secrets first, or the task cannot start"; exit 2; }; done
     pl="$(aws ec2 describe-managed-prefix-lists --profile "$ADMIN" --region "$REGION" --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing --query 'PrefixLists[0].PrefixListId' --output text)"
     echo "cloudfront prefix list: $pl"
     aws cloudformation deploy --profile "$ADMIN" --region "$REGION" --stack-name "$STACK" --template-file "$TEMPLATE" \

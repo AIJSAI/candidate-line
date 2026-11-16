@@ -22,7 +22,7 @@ These rules bind every coding tool and every agent working in this repository, t
 
 ## The work items
 
-Eight prompt cards in `prompts/`, one work item each, in order. Each card holds the text to paste, the shape of the output, the acceptance criteria, the decisions left open for James, the files it may touch, and the teach-back. The function's specifics live only in `spec.md`, so a new function changes the spec and not the cards.
+Nine prompt cards in `prompts/`, one work item each, in order. Each card holds the text to paste, the shape of the output, the acceptance criteria, the decisions left open for James, the files it may touch, and the teach-back. The function's specifics live only in `spec.md`, so a new function changes the spec and not the cards.
 
 | Card | Work item | Record |
 | - | - | - |
@@ -34,6 +34,7 @@ Eight prompt cards in `prompts/`, one work item each, in order. Each card holds 
 | `prompts/06-tiers-and-observer.md` | the tier rule, the hand-off, the override, the kill switch | DR-021 |
 | `prompts/07-scorecard.md` | `make scorecard` | DR-022 |
 | `prompts/08-outbound-screening.md` | the outbound screening call: the signed intake, the dialler, the posted questions with the gate in code, and the hand-off to a recruiter | DR-025 |
+| `prompts/09-three-guards.md` | three guards in code: the read-back before a booking, the refusal on a topic the FAQ does not answer, and a probe's hand-offs held from the inbox | DR-026 |
 
 The switch rule (KICKOFF.md, section 6): three minutes with no diff, or one work item failing twice, and the same card goes to the other tool, said aloud.
 

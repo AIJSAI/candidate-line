@@ -152,3 +152,30 @@ def test_the_template_holds_no_account_id_and_no_phone_number() -> None:
     text = TEMPLATE.read_text(encoding="utf-8")
     assert not re.search(r"(?<![0-9])[0-9]{12}(?![0-9])", text)
     assert not re.search(r"\+1[2-9][0-9]{2}[2-9][0-9]{6}", text)
+
+
+DEPLOY = Path(__file__).resolve().parents[1] / "scripts" / "deploy.sh"
+PROBE_SECRET = "TWILIO_PROBE_NUMBER"
+
+
+def _step(name: str) -> str:
+    """One step of deploy.sh's case statement, from its label to its ";;"."""
+    text = DEPLOY.read_text(encoding="utf-8")
+    return text.split(f"\n  {name})", 1)[1].split(";;", 1)[0]
+
+
+def test_the_probe_number_reaches_the_task_as_a_secret_reference_and_the_deploy_steps_name_it() -> None:
+    """DR-026: the line holds a dialled probe's hand-offs from the mail by the probe's number, which is a secret like
+    the line's own number: stored from the keychain with the same shape check, named by the stack's pre-check, and
+    read by the execution role (the role test above holds the role to the task's references)."""
+    line = _container()
+    secrets = {s["Name"]: s["ValueFrom"]["Sub"] for s in line["Secrets"]}
+    assert secrets[PROBE_SECRET] == (
+        f"arn:aws:secretsmanager:${{AWS::Region}}:${{AWS::AccountId}}:secret:candidate-line/{PROBE_SECRET}"
+    )
+    assert PROBE_SECRET not in repr(line["Environment"]) + repr(_template()["Parameters"])
+    stored = _step("secrets")
+    assert 'probe="$(keychain TWILIO_PROBE_NUMBER)"' in stored
+    assert 'printf \'%s\' "$probe" | grep -Eq "$E164" ||' in stored
+    assert "TWILIO_LINE_NUMBER TWILIO_PROBE_NUMBER; do store_secret" in stored
+    assert "TWILIO_PROBE_NUMBER; do aws secretsmanager describe-secret" in _step("stack")

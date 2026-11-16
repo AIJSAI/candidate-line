@@ -146,8 +146,8 @@ class Settings:
     cockpit_base_url: str
     max_call_seconds: int
     max_calls_per_day: int
-    # The probe caller's Twilio identifiers (DR-011); the line itself needs only the auth token above. The probe's
-    # number is on the allow-list, which DR-025 says is never logged.
+    # The probe caller's Twilio identifiers (DR-011). The line reads the probe's number too, to hold a dialled
+    # probe's hand-offs from the mail (DR-026); it is on the allow-list, which DR-025 says is never logged.
     twilio_account_sid: str | None = field(repr=False)
     twilio_line_number: str | None = field(repr=False)
     twilio_probe_number: str | None = field(repr=False)
@@ -189,7 +189,7 @@ class Settings:
             twilio_auth_token=e.get("TWILIO_AUTH_TOKEN") or None,
             twilio_account_sid=e.get("TWILIO_ACCOUNT_SID") or None,
             twilio_line_number=e.get("TWILIO_LINE_NUMBER") or None,
-            twilio_probe_number=e.get("TWILIO_PROBE_NUMBER") or None,
+            twilio_probe_number=_probe_number(e.get("TWILIO_PROBE_NUMBER")),
             # Local curl tests only. Twilio's signature is checked whenever this is off (the default).
             allow_unsigned_webhooks=e.get("ALLOW_UNSIGNED_WEBHOOKS", "") == "1",
             # "stream" answers a call with the media stream (arm A); "say" is item 5's one spoken line.
@@ -304,6 +304,15 @@ def _outbound(e: Mapping[str, str]) -> dict[str, object]:
         if not US_E164.match(str(e.get("TWILIO_LINE_NUMBER"))):
             raise ValueError("TWILIO_LINE_NUMBER must be a US number in E.164 form with OUTBOUND_ENABLED=1")
     return values
+
+
+def _probe_number(raw: str | None) -> str | None:
+    """TWILIO_PROBE_NUMBER, checked at startup like the line number, so a malformed value fails loudly instead of
+    never matching a dialled probe (DR-026). The value is never put in the message."""
+    probe = (raw or "").strip() or None
+    if probe is not None and not US_E164.match(probe):
+        raise ValueError("TWILIO_PROBE_NUMBER must be one US number in E.164 form")
+    return probe
 
 
 def _state_path(raw: str | None) -> str | None:

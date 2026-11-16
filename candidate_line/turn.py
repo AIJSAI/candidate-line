@@ -42,11 +42,16 @@ MAX_MODEL_CALLS = 5
 # Said when end_call came with no words of its own, so the caller never hangs up on silence.
 GOODBYE_LINE = "Goodbye."
 _TOOL_FAILED = json.dumps({"error": "That did not work. Offer a callback from the coordinator."})
-# After a tool's `say` the applicant has not yet heard those words, so no later call in the same reply may answer a
-# question they introduce or book a time they offer (spec 9.8: a question is asked once the line has said it).
+# After a tool's `say` the caller has not yet heard those words, so no later call in the same reply may answer a
+# question they introduce or book a time they offer (spec 9.8: a question is asked once the line has said it; spec
+# 3.3: a read-back is confirmed on the next turn).
 _AFTER_SAY_HELD = frozenset({"record_answer", "list_open_slots", "book_slot"})
+# An FAQ sentence said by code (spec 9.9's outcome line) introduces no question and offers no time, so an answer to
+# the posted question beside it is still recorded and its next question said after it. A booking stays held: its
+# confirmation carries no fixed words, so it would stand unheard behind the FAQ sentence (spec 3.3, section 8).
+_AFTER_FAQ_SAY_HELD = _AFTER_SAY_HELD - {"record_answer"}
 _HELD = json.dumps(
-    {"error": "Not run: the line has just said the next question; wait for the applicant's answer."}
+    {"error": "Not run: the line has just spoken in fixed words; wait for the caller's answer."}
 )
 # Arguments that are ids, kept as given in a tool span; every other text argument has its digit runs masked. An
 # answer's value is a posted id or a number of three digits at most, never a PIN (DR-025 section 3); one that is
@@ -62,6 +67,16 @@ _OWN_REFUSAL = re.compile(
     r"|\bnot something (the FAQ|this line) covers\b"
     r"|\bI (can't|cannot|can not|am not able to|'m not able to) (give|share|provide|quote|tell you)( you)?"
     r" (a |the |any |that )?(salary|pay|figure|number|range|information|details|answer)\b"
+    # A statement that the FAQ or its sections lack the thing (2026-11-05: "the FAQ doesn't give a salary range",
+    # said with two citations, DR-026). The subject is the FAQ or a section only: "it doesn't say" may be the job
+    # description F7.3 names, so a bare pronoun never counts.
+    r"|\b(?:FAQ|sections?)\b(?: [\w.'-]+){0,2}? (?:doesn't|does not|don't|do not)"
+    r" (?:give|say|mention|list|include|specify|state|address|answer|have|provide|contain|name|cover)\b"
+    r"|\b(?:FAQ|sections?)\b(?: [\w.'-]+){0,2}? (?:gives?|has|have|lists?|includes?|mentions?|says?)"
+    # A bare "no" before punctuation is a cited answer ("Section F5.3 says no: every stage is remote"), not a lack.
+    r" (?:nothing|no(?= [a-z]))\b"
+    r"|\bthere(?: is|'s) (?:no|nothing)(?: [\w'-]+){0,5} in the FAQ\b"
+    r"|\bno(?: [\w'-]+){1,4} in the FAQ\b"
 )
 # The tools whose result a refusal may replace: a booking or a verification the caller has not heard must be said.
 _REFUSAL_MAY_REPLACE = frozenset({"answer_question"})
@@ -126,6 +141,7 @@ class _Loop:
     tool_ms: int = 0
     # The last `say` a tool outcome carried, and whether the loop spoke code's words in place of the model's.
     say: str | None = None
+    say_is_faq: bool = False  # the say is an FAQ sentence answer_question gave, not a fixed line
     said_by_code: bool = False
     carried: list[HandOff] = field(default_factory=list)  # the hand-offs the turn's outcomes carried
     posted: list[Escalation] = field(default_factory=list)  # the ones the turn posted
@@ -149,10 +165,15 @@ def run_turn(
     ctx.data.pop("tier_request", None)
     ctx.data.pop("missed_this_turn", None)
     ctx.data.pop("hook_hand_offs", None)
+    # The read-back guard's one turn of memory (spec 3.3): the pick the line read back on the turn before, and never
+    # an older one, so a pick lasts exactly one turn whatever that turn does (book_slot, DR-026).
+    ctx.data["read_back"] = ctx.data.pop("pending_pick", None)
     failures_before = int(ctx.data.get("verify_failures", 0))
     tier3_before = len(ctx.data.get("tier3") or ())
     heard = hooks.on_turn(ctx, user_text)
     heard = user_text if heard is None else heard
+    # The caller's own words on this turn, which book_slot and answer_question judge in code (DR-026).
+    ctx.data["heard"] = heard
     if ctx.data.pop("not_a_turn", False):
         # Hello words before the PIN once the PIN ask has been said twice (spec 9.7): not a turn, so no model call,
         # no reply and nothing in the history, as the phone lets them go (telephony/media.py).
@@ -397,7 +418,7 @@ def _spoken_cap(text: str) -> str:
 
 def _run_call(hooks: Hooks, ctx: TurnContext, call: ToolCall, loop: _Loop) -> ToolResult:
     """Runs one tool call and records it. Never raises: a tool or a hook that fails is a result the model reads."""
-    if loop.say is not None and call.name in _AFTER_SAY_HELD:
+    if loop.say is not None and call.name in (_AFTER_FAQ_SAY_HELD if loop.say_is_faq else _AFTER_SAY_HELD):
         return ToolResult(call.id, _HELD, True)
     started = time.perf_counter()
     try:
@@ -423,8 +444,15 @@ def _run_call(hooks: Hooks, ctx: TurnContext, call: ToolCall, loop: _Loop) -> To
         ctx.data.setdefault("undo", []).append(outcome.undo)
     if outcome.hang_up:
         loop.hang_up = True
-    if outcome.say:
-        loop.say = outcome.say
+    if outcome.say and call.name == "answer_question":
+        # An FAQ sentence said by code is a cited answer, so the section is named after it (spec section 6). It
+        # never replaces a fixed line another call in the reply already gave, such as the next posted question.
+        if loop.say is None:
+            loop.say, loop.say_is_faq = _name_sections(outcome.say, outcome.cited), True
+    elif outcome.say:
+        # A fixed line wins; an FAQ sentence code said before it in the same reply is kept in front of it.
+        loop.say = f"{loop.say} {outcome.say}" if loop.say_is_faq else outcome.say
+        loop.say_is_faq = False
     if call.name == "answer_question" and not outcome.is_error and not outcome.cited:
         loop.refused = True
     if call.name == "answer_question":

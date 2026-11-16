@@ -41,6 +41,16 @@ def test_log_level_defaults_to_info_and_refuses_nonsense() -> None:
         Settings.from_env({"LOG_LEVEL": "LOUD"})
 
 
+def test_a_malformed_probe_number_fails_at_startup_without_saying_it() -> None:
+    with pytest.raises(ValueError) as raised:
+        Settings.from_env({"TWILIO_PROBE_NUMBER": "15550100"})
+    assert "15550100" not in str(raised.value)
+    assert Settings.from_env({"TWILIO_PROBE_NUMBER": " "}).twilio_probe_number is None
+    assert Settings.from_env({"TWILIO_PROBE_NUMBER": f" {fictional(150)} "}).twilio_probe_number == fictional(
+        150
+    )
+
+
 def test_the_probe_callers_twilio_identifiers_come_through_settings() -> None:
     s = Settings.from_env(
         {"TWILIO_ACCOUNT_SID": "ACx", "TWILIO_LINE_NUMBER": "+15550001", "TWILIO_PROBE_NUMBER": ""}

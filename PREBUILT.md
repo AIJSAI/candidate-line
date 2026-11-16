@@ -90,3 +90,7 @@ Card 08 was written on 5 November, after James ruled the outbound call's shape w
 - Never 1 reworded and Never 7 added on James's ruling of 09:21 CT, `AGENTS.md` rule 4 amended and card 08's row added, and the sixteen outbound eval cases, CL-041 to CL-056, entered in `evals/cases` (card 08's eval step, 5a82634)
 - The eval step's seven baseline runs (fde0575) and the live proof, two dialled calls to the probe's number through the deployed container on 5 November, one met and booked, one not met and handed off (a748fce), both recorded in DR-025's evidence; the operator's own call was withdrawn on his word before any dial; the voice regression of the 38 inbound cases ran on the outbound image the same afternoon, 36 pass and the one fail passing twice on rerun (DR-024's evidence)
 - The hand-off notes read in the operator's inbox the same evening and fixed: a write-up in recruiter words with a to-do and the call's link, the cockpit address of the port-forward in every link (DR-013, DR-023); the spoken cap drops a greeting or filler before the sentence that matters, found by CL-005 on the gate (DR-024); the confirmation email F3.1 promises recorded as ACME's scheduling system's (spec section 3)
+
+## Built 15 November 2026
+
+- Card 09, three guards in code: `book_slot` reads a pick back unless the caller named its day and time, `answer_question` refuses in code a question on pay, dress code or other applicants that no named section answers, and a probe's hand-offs are stored and never sent (DR-026, this commit)

@@ -10,6 +10,7 @@ deployment: the coordinator reads email already, and the container's own role ca
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import queue
@@ -25,6 +26,7 @@ from datetime import datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from candidate_line.settings import US_E164
 from candidate_line.traces import TraceStore
 
 log = logging.getLogger("candidate_line.escalation")
@@ -34,6 +36,13 @@ SNS_SUBJECT_MAX = 100  # SNS refuses a longer subject, and it must be one line o
 # The kind of hand-off a screen posts when a recruiter must call (DR-025 section 15). Its email is built from the
 # reason's fixed parts and never from free text, so no answer, heard word or unmet requirement can reach it.
 SCREENING_HAND_OFF = "screening hand-off"
+# A probe's call (DR-013, DR-026): its hand-offs are stored and shown like any other and never sent, because every
+# voice regression mailed the operator about 35 of them. The direct probe's stream ids start with this; a Twilio
+# CallSid starts with "CA", so no dialled call can carry it, and a stream opens only with a token minted under the
+# auth token. A dialled probe is known by its number instead (is_probe_number).
+PROBE_CALL_PREFIX = "probe-"
+HELD_CHANNEL = "probe"
+HELD_NOTE = "held: a probe's call, not sent"
 
 TEMPLATE = (
     "Candidate Line: {tier} on call {call_id}\n"
@@ -59,6 +68,29 @@ class Escalation:
     raised_at: str = field(default_factory=lambda: central_now())
     # The applicant's record on the cockpit, for a screening hand-off: the answers are read there, never in mail.
     record_url: str | None = None
+    # A probe's call, known by its number when it was dialled (tiers.escalation); the queue holds it from the
+    # channel. A call id that starts with PROBE_CALL_PREFIX is held whatever this says.
+    probe: bool = False
+
+
+def is_probe_call(call_id: str) -> bool:
+    return call_id.startswith(PROBE_CALL_PREFIX)
+
+
+def is_probe_number(number: str | None, probe_number: str | None) -> bool:
+    """Whether a number the line already holds in memory (a call in's From, a call out's To) is the probe's,
+    compared in constant time. Neither number is logged, stored or traced here or by any caller (DR-026)."""
+    a, b = _e164(number), _e164(probe_number)
+    if a is None or b is None:
+        return False
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+def _e164(number: str | None) -> str | None:
+    """The number in E.164 form with spaces, dots, dashes and brackets taken out, or None when it is not one US
+    number: blank or malformed values never match each other."""
+    plain = re.sub(r"[\s().-]", "", number or "")
+    return plain if US_E164.match(plain) else None
 
 
 def central_now() -> str:
@@ -458,10 +490,21 @@ class EscalationQueue:
             e = self._queue.get()
             if e is None:
                 return
+            held = e.probe or is_probe_call(e.call_id)
             escalation_id = self._store.add_escalation(
-                e.call_id, e.tier, e.reason, e.suggested_action, self._poster.channel
+                e.call_id,
+                e.tier,
+                e.reason,
+                e.suggested_action,
+                HELD_CHANNEL if held else self._poster.channel,
             )
             try:
+                if held:
+                    # Stored and shown in the cockpit as any hand-off is, and never handed to the poster; the
+                    # turn's result and the regression's scoring read the same hand-off as before.
+                    self._store.mark_posted(escalation_id, error=HELD_NOTE)
+                    log.info("hand-off %d held, not sent: call %s is a probe's", escalation_id, e.call_id)
+                    continue
                 post_escalation = getattr(self._poster, "post_escalation", None)
                 if post_escalation is not None:
                     post_escalation(e)  # the email form, where the poster has one

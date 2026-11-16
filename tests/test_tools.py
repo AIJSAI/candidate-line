@@ -251,6 +251,7 @@ def test_spoken_label_is_the_same_words_everywhere() -> None:
 def test_booking_writes_the_slot_and_a_superseded_turn_undoes_it() -> None:
     ctx = _ctx()
     _verify(ctx)
+    ctx.data["heard"] = "Thursday at 9:30, please."  # the caller's own day and time books at once (spec 3.3)
     outcome, body = _run(ctx, "book_slot", slot_id="s1105-0930")
     assert not outcome.is_error and body["booked"] is True
     assert body["slot_id"] == "S1105-0930" and body["slot"] == "Thursday 5 November at 9:30 AM Central"
@@ -411,6 +412,7 @@ def test_every_change_is_written_through_and_read_back(tmp_path: Path) -> None:
     path = tmp_path / "var" / "state.json"
     ctx = _ctx(_ledger(path))
     _verify(ctx)
+    ctx.data["heard"] = "Thursday at 10."  # a named day and time, so the booking is written (spec 3.3)
     _run(ctx, "book_slot", slot_id="S1105-1000")
     _run(ctx, "request_callback", best_time="Friday")
     saved = json.loads(path.read_text(encoding="utf-8"))

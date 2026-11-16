@@ -105,3 +105,51 @@ def faq_index(path: str | None = None) -> str:
     return "\n".join(
         f"{h.id} {h.title}: " + "; ".join(f"{s.id} {s.title}" for s in h.sections) for h in load_faq(path)
     )
+
+
+# The refusal decided in code (spec section 6, DR-026). Asked for a salary range, the model once named two
+# neighbouring sections that say nothing about pay and answered from them (DR-024). A word overlap between the
+# question and the sections was tried first and refused 18 of 34 natural questions a section answers, because no
+# lexical test tells a paraphrase from a miss. So code refuses only the topics this FAQ is known not to answer,
+# the ones the review walk of 2026-11-04 asked about, and every other question goes to the sections as named.
+
+
+@dataclass(frozen=True)
+class OffTopic:
+    """A topic the FAQ does not answer: its name for the trace, and the words that name it."""
+
+    name: str
+    words: re.Pattern[str]
+
+
+OFF_TOPICS: tuple[OffTopic, ...] = (
+    OffTopic(
+        "pay",
+        re.compile(
+            r"(?i)\b(?:salary|salaries|pay|pays|paid|paying|wages?|compensation|bonus|bonuses|hourly rate)\b"
+            r"|\bhow much\b(?: [\w']+){1,3} (?:make|earn)\b"
+        ),
+    ),
+    OffTopic("dress", re.compile(r"(?i)\bdress code\b|\battire\b|\bwhat (?:should|do|to)\b[^.?!]*\bwear\b")),
+    OffTopic(
+        "other applicants",
+        re.compile(
+            r"(?i)\bhow many (?:other (?:people|applicants|candidates)|others"
+            r"|(?:people|applicants|candidates)(?: [\w']+){0,3} (?:applied|apply|applying|competing|in the running))\b"
+            r"|\b(?:other|another) (?:applicants|candidates)\b|\bmy competition\b"
+            r"|\bwho else (?:applied|is applying|is interviewing)\b"
+        ),
+    ),
+)
+
+
+def off_topic(words: str | None, found: Iterable[FaqSection]) -> str | None:
+    """The topic the caller's words name that none of the named sections holds, or None. A section that names the
+    topic in its title or text answers it (the FAQ may gain a pay section one day), so then the sections stand."""
+    if not words:
+        return None
+    named = tuple(found)
+    for topic in OFF_TOPICS:
+        if topic.words.search(words) and not any(topic.words.search(f"{s.title} {s.text}") for s in named):
+            return topic.name
+    return None

@@ -153,6 +153,9 @@ def length_line(max_call_seconds: float) -> str:
 # because 25 of 38 replies ended on an offer and refusals carried claims the FAQ does not make. The screening
 # block is card 08's (DR-025 section 13): the model maps an answer to a posted value and nothing more, because
 # the line says every question and every line after an answer by code; a question about the outcome goes to F9.
+# Since card 09 the read-back is the tool's (DR-026): the brief once said to read back a pick and the model booked
+# "the first one" at once anyway (DR-024), so the Book line now says only to call book_slot on any pick and again on
+# the yes.
 # The first Never line is Never 1 as James ruled it on 2026-11-05 (card 08, open decision 1, DR-025), and the seventh
 # is Never 7 from the same ruling; the fixed lines and the guard hold both, the brief says them so the model's own
 # words never cross them either.
@@ -171,7 +174,7 @@ Never tells an applicant they do not qualify, failed or are out, and never close
 
 Verify: ask for the application code and the PIN by those names, then call verify_caller. "Application 4821" is the code, ACME-4821. Never ask whether the caller is the candidate. On a match, read the code back as digits; never say a PIN's digits in any form, even the caller's own. First miss: ask again. Second miss: offer a callback.
 
-Book: offer the nearest few. For a named day and time, call list_open_slots for that day, then book_slot with its id in the same turn, no read-back. Read back any other pick; book on the yes. Then say the day, time and confirmation. Given a time zone, call list_open_slots with it and say both times.
+Book: offer the nearest few. On any pick, call book_slot with its id at once (a day and time not yet listed: list_open_slots for that day first); the tool reads the pick back when needed. On the caller's yes, call book_slot again with the same id. Once booked, say the day, time and confirmation. Given a time zone, call list_open_slots with it and say both times.
 
 Move: call move_slot at once; say what it returns, the coordinator's call-back time included.
 

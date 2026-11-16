@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 
 from candidate_line.brain import Brain, ToolSpec, make_brain
-from candidate_line.escalation import EscalationQueue, default_queue
+from candidate_line.escalation import EscalationQueue, default_queue, is_probe_number
 from candidate_line.hooks import Hooks, default_hooks
 from candidate_line.outbound import OUTBOUND_TOOL_SPECS, PIN_ASK, number_hmac, number_key, outbound_opening
 from candidate_line.outbound.contacts import Contacts
@@ -285,6 +285,22 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
         kept = caller_hmacs.pop(call_sid, None)
         return kept[0] if kept is not None and time.time() - kept[1] <= CALLER_HMAC_TTL_S else None
 
+    # The calls whose number in or out is TWILIO_PROBE_NUMBER, by CallSid, from /voice to their stream: their
+    # hand-offs are stored and never sent (DR-026). Only that a call is the probe's is kept, never the number, and
+    # with the setting unset no call is one.
+    probe_calls: dict[str, float] = {}
+
+    def keep_probe_call(call_sid: str, number: str) -> None:
+        now = time.time()
+        for stale in [sid for sid, at in probe_calls.items() if now - at > CALLER_HMAC_TTL_S]:
+            del probe_calls[stale]
+        if call_sid and is_probe_number(number, settings.twilio_probe_number):
+            probe_calls[call_sid] = now
+
+    def probe_call(call_sid: str) -> bool:
+        at = probe_calls.pop(call_sid, None)
+        return at is not None and time.time() - at <= CALLER_HMAC_TTL_S
+
     def stream_allowed(meta: Mapping[str, Any]) -> bool:
         if not settings.twilio_auth_token:
             # As /voice does: no auth token means local curl only, and only when unsigned requests are allowed.
@@ -388,6 +404,7 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=503, detail="PUBLIC_BASE_URL is not set; the stream needs a public wss host"
             )
+        keep_probe_call(call_sid, form.get("To", ""))
         token = stream_token(settings.twilio_auth_token, call_sid) if settings.twilio_auth_token else None
         opening = outbound_opening(first_name)
         return Response(
@@ -432,6 +449,7 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
                 deps.store.end_call(call_sid, CLOSED_OUTCOME)
             return Response(content=twiml_closed(), media_type="text/xml")
         keep_caller_hmac(call_sid or "", form.get("From", ""))
+        keep_probe_call(call_sid or "", form.get("From", ""))
         token = (
             stream_token(settings.twilio_auth_token, call_sid or "") if settings.twilio_auth_token else None
         )
@@ -511,6 +529,8 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
         hashed = None if outbound else caller_hmac(call_id)
         if hashed is not None:
             session.ctx.data["caller_number_hmac"] = hashed
+        if probe_call(call_id):
+            session.ctx.data["probe_call"] = True
         try:
             await session.run(incoming())
         except WebSocketDisconnect:
