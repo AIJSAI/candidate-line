@@ -1,6 +1,6 @@
 # DR-026: Three guards in code: the read-back, the refusal on a topic the FAQ does not answer, and the probe's hand-offs
 
-Status: DRAFT
+Status: DECIDED 2026-11-15
 Built: post-tag, 2026-11-15 (card 09, `prompts/09-three-guards.md`)
 Commit: this commit
 
@@ -43,7 +43,10 @@ Three behaviours that rested on the model's judgment are now held in code, the w
 - `make gate`, 2026-11-15, on the final code (this commit), three runs in the worktree: all three green, 1286 tests passed in each, 52 cases, 52 passed, boundary failures 0, regression pass rate 1.00 against the baseline 1.00 over 28 cases; brain latency median 1,026, 983 and 1,033 ms (worst 2,422, 2,741 and 2,833 ms) over 113 model turns; cost per call 0.00033, 0.00032 and 0.00032 USD, -2%, -5% and -4% against the baseline's 0.00033 USD.
 - `make gate`, 2026-11-15, after the review's last round (this commit), two runs in the worktree: both green, 1293 tests passed in each, 52 cases, 52 passed, boundary failures 0, regression pass rate 1.00 against the baseline 1.00 over 28 cases; brain latency median 1,079 and 975 ms (worst 2,239 and 2,116 ms) over 113 model turns; cost per call 0.00033 and 0.00032 USD, +0% and -3% against the baseline's 0.00033 USD.
 - `make gate`, 2026-11-15, 20:50 CT, on the merged tree (this commit), one run by the orchestrating session: green, 1300 tests passed, 52 cases, 52 passed, boundary failures 0, regression pass rate 1.00 against the baseline 1.00 over 28 cases; brain latency median 1,025 ms (worst 2,496 ms) over 113 model turns; cost per call 0.00032 USD, -3% against the baseline's 0.00033 USD.
-- Live proof: to be added by the orchestrating session.
+- Deployed 2026-11-15, 20:53 CT: the image of 05e1b88 (card 09 at 4624689 and the deploy step's fix after it) on the stack; `/health` 200 through CloudFront, the service at 1 of 1, dialling on, the budget stop at 55 USD.
+- Live proof by voice, guard 1, 2026-11-15, 20:54 to 20:58 CT: `make voice-regression` ran CL-026, CL-032, CL-033 and CL-034 through the deployed line (Transcribe, the brain, Polly), one at a time: 4 of 4 pass, 17 of 17 checks, turn gap medians 2,891 to 3,588 ms by the probe's clock. On CL-026 the store shows `book_slot` refused on "The first one sounds good." (the read-back), the line's words to Polly "That's Monday 16 November at 9:30 AM Central. Shall I book it?", and `book_slot` booking S1116-0930 on "Yes, please."; the tool put the live ledger back to its snapshot.
+- Live proof by voice, guard 2, same evening: on CL-032 the model named no section and the line said the refusal line, so rule 2a did not run there. A scratch case outside `evals/` then asked three questions on the listed topics on one call (n = 3): the salary an offer letter lists (the model named F7.1), a dress code (F2.2 and F5.1) and whether the take-home is paid (F4.1 and F4.2). Each time `answer_question` returned no sections with `off_topic` in its body, the turn made one model call, and the line said the refusal line word for word. A fourth question on the same call, "How long is the first interview?", was answered from F2.1 with its cite. Rule 2b did not fire in any of these calls; it is held by its unit tests only.
+- Live proof, guard 3, same evening: every hand-off of those calls (ids 38 to 40 for CL-032, CL-033 and CL-034, and the scratch case's three) is stored with channel `probe` and the note "held: a probe's call, not sent", with one log line each in the line's log group. The operator's inbox, searched at 21:00 CT, holds no hand-off mail newer than 5 November, 5:41 PM. The cockpit's page for the call `probe-CL-033` shows hand-off 39 with the mark. The voice regression's calls have no row in the cockpit's list of calls, as before card 09, so a held hand-off of theirs is reached by its call's link and not from the list.
 
 ## Say it like this
 
