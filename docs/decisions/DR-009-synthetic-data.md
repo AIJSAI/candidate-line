@@ -33,6 +33,7 @@ James naming the firm (then the prefix, the FAQ and this record change in one co
 - `uv run python scripts/make_synthetic_data.py`, 2026-11-01: 8 candidates, 40 slots (10 business days by 4 times), 40 baseline invites; 3 slots booked, matching the two booked candidates and the one who moved once.
 - `uv run pytest -q tests/test_synthetic_data.py`: the synthetic marks, the code and PIN shapes, the slot and candidate cross-check, the baseline's size and flag, the FAQ's section ids and absence of scoring words, and the byte-for-byte regeneration.
 - `wc -w data/faq.md`: 1,122 words.
+- 2026-11-15, card 10: the data files are unchanged and still regenerate byte for byte from the seed. The ledger reads each of their slots at its current occurrence, recurring every 14 days at the same weekday and Central clock time, so the line always has slots ahead; at the eval clock, before the data's first date, the calendar is the data's as written (DR-027).
 
 ## Say it like this
 

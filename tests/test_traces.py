@@ -380,7 +380,7 @@ def test_the_cockpit_shows_an_answer_in_the_words_the_applicant_heard() -> None:
     from candidate_line.tools.roles import load_roles, spoken_value
     from candidate_line.traces.cockpit import read_roles, spoken_answer
 
-    posted, _ = read_roles()
+    posted = read_roles()
     ranges = 0
     for role in load_roles().values():
         by_id = {str(q["id"]): q for q in posted[role.id]["questions"]}

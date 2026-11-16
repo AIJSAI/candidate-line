@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -58,6 +59,16 @@ TEST_NUMBER = "+15555550142"  # a fictional 555-01xx number, injected at run tim
 
 def make_ledger(now: datetime = NOW) -> Ledger:
     return Ledger(now=lambda: now)
+
+
+def no_slot_ledger(now: datetime, tmp_path: Path) -> Ledger:
+    """A ledger whose recruiters have no interview slot at all: the roles as posted, the slots left out. The
+    calendar rolls (DR-027), so a clock past the data's last slot no longer leaves a met screen with none open."""
+    doc = yaml.safe_load((DATA / "roles.yaml").read_text(encoding="utf-8"))
+    doc["interview_slots"] = []
+    roles = tmp_path / "roles.yaml"
+    roles.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return Ledger(now=lambda: now, roles_path=roles)
 
 
 # The scripted brain and the call.
@@ -328,9 +339,9 @@ def test_the_not_met_line_names_only_the_posted_asks_and_posts_one_tier_two_scre
     )
 
 
-def test_a_met_screen_with_no_open_slot_says_the_no_slot_line_and_hands_off() -> None:
-    late = datetime.fromisoformat("2026-11-19T10:00:00-06:00")  # after every interview slot; a Thursday
-    ctx = outbound_ctx(ledger=make_ledger(late))
+def test_a_met_screen_with_no_open_slot_says_the_no_slot_line_and_hands_off(tmp_path: Path) -> None:
+    late = datetime.fromisoformat("2026-11-19T10:00:00-06:00")  # a Thursday; the recruiters have no slot
+    ctx = outbound_ctx(ledger=no_slot_ledger(late, tmp_path))
     confirm(ctx, LERATO["pin"])
     last = screen(ctx, MET_AIDE)
     assert last.spoken == f"Noted: yes. {NO_SLOT_LINE}" and last.tier == "2"
@@ -759,8 +770,9 @@ def _heard_for(app: dict[str, Any], qid: str, value: str) -> str:
     return f"{app['first_name']} said {value} plainly for {qid}"
 
 
-def _screen_all(app: dict[str, Any], answers: dict[str, str]) -> TurnContext:
-    ctx = outbound_ctx(app, ledger=make_ledger(datetime.fromisoformat("2026-11-19T10:00:00-06:00")))
+def _screen_all(app: dict[str, Any], answers: dict[str, str], tmp_path: Path) -> TurnContext:
+    late = datetime.fromisoformat("2026-11-19T10:00:00-06:00")
+    ctx = outbound_ctx(app, ledger=no_slot_ledger(late, tmp_path))
     confirm(ctx, app["pin"])
     for qid, value in answers.items():
         answer(ctx, qid, value, _heard_for(app, qid, value))
@@ -769,7 +781,7 @@ def _screen_all(app: dict[str, Any], answers: dict[str, str]) -> TurnContext:
 
 def _answer_sets(role: Role) -> list[dict[str, str]]:
     met = _met(role)
-    sets = [met]  # met with no open slot: the clock is past every slot
+    sets = [met]  # met with no open slot: the recruiters have none (no_slot_ledger)
     for q in role.questions:
         for bad in (_unmet_value(q), "declined"):
             sets.append(met | {q.id: bad})
@@ -778,11 +790,11 @@ def _answer_sets(role: Role) -> list[dict[str, str]]:
 
 @pytest.mark.parametrize("app", APPLICATIONS, ids=[a["code"] for a in APPLICATIONS])
 def test_the_screening_email_carries_the_link_and_the_time_and_no_answer_or_heard_word(
-    app: dict[str, Any],
+    app: dict[str, Any], tmp_path: Path
 ) -> None:
     role = role_of(app)
     for answers in _answer_sets(role):
-        ctx = _screen_all(app, answers)
+        ctx = _screen_all(app, answers, tmp_path)
         [hand_off] = ctx.escalations.items  # type: ignore[union-attr]
         subject, body = format_subject(hand_off), format_email(hand_off)
         mail = f"{subject}\n{body}"

@@ -4,10 +4,12 @@ run on this machine against temporary files, and the probe is a fake that return
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -258,7 +260,15 @@ def box(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def test_the_container_snapshot_reset_read_and_restore_keep_the_ledger_as_it_was(box: dict[str, str]) -> None:
+def test_the_container_snapshot_reset_read_and_restore_keep_the_ledger_as_it_was(
+    box: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The snapshot reads the ledger on its default clock, and the calendar rolls (DR-027): pinned before the data's
+    # first date, so the calendar is the data's and S1116-0930 is on it whatever the day the suite runs.
+    from candidate_line.tools import ledger as ledger_module
+
+    pinned = datetime.fromisoformat("2026-11-04T18:00:00-06:00")
+    monkeypatch.setattr(ledger_module, "Ledger", functools.partial(ledger_module.Ledger, now=lambda: pinned))
     snap = in_container.main({"op": "snapshot", "token": "t1", **box})
     assert snap["states"]["ACME-9004"]["booked_slot"] == "S1116-0930"
     marker = snap["calls"]

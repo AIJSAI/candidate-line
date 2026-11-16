@@ -3,8 +3,8 @@
 Why pure functions over the store and the files: card 07 allows no number from anywhere but the trace store, the
 ledger's state file, the rate table and the synthetic baseline, so each number is one function a test can feed
 synthetic calls and a reader can check against its source (AGENTS.md rule 13). Why the booking count comes from the
-spans and invite-to-booked from the ledger: a span shows what happened on a call, while the ledger holds only the
-bookings that still stand, with their time, which is the clock invite-to-booked is about.
+spans and invite-to-booked from the ledger: a span shows what happened on a call, while the ledger holds each
+booking that was not taken back, with its time, which is the clock invite-to-booked is about.
 
 The outbound rows (DR-025 section 17) read the applications, answers and dials from the same state file, never
 through a Ledger, and the recruiter's reads and call-backs from the store's hook spans.
@@ -108,9 +108,12 @@ def read_calls(store: TraceStore, limit: int = MAX_CALLS) -> list[CallTrace]:
 
 
 def ledger_bookings(state_path: Path | None) -> dict[str, str] | None:
-    """Code to booked-at stamp for every booking in the state file; {} when there is no file, None when it cannot
-    be read. Read here and not through `Ledger`, because a ledger that opens a broken file moves it aside, and a
-    page that only reads must never move the live line's file. The shape is the one `Ledger._write` gives it."""
+    """Code to booked-at stamp for every code with a booking in the state file; {} when there is no file, None when
+    it cannot be read. Read here and not through `Ledger`, because a ledger that opens a broken file moves it
+    aside, and a page that only reads must never move the live line's file. The shape is the one `Ledger._write`
+    gives it. A code that booked again after its first booking rolled off the calendar keeps the first in
+    `past_bookings` (DR-027); its earliest stamp is the one invite-to-booked is about, so a second booking never
+    lengthens the first one's hours, and taking the second back never loses the first."""
     if state_path is None or not state_path.exists():
         return {}
     try:
@@ -120,11 +123,20 @@ def ledger_bookings(state_path: Path | None) -> dict[str, str] | None:
     bookings = raw.get("bookings") if isinstance(raw, dict) else None
     if not isinstance(bookings, dict):
         return {} if isinstance(raw, dict) else None
-    return {
+    found = {
         str(code): str(b["at"])
         for code, b in bookings.items()
         if isinstance(b, dict) and isinstance(b.get("at"), str)
     }
+    past = raw.get("past_bookings")
+    for b in past if isinstance(past, list) else ():
+        if not isinstance(b, dict) or not isinstance(b.get("at"), str) or not b.get("code"):
+            continue
+        code, at = str(b["code"]), str(b["at"])
+        earlier, held = _instant(at), _instant(found.get(code))
+        if earlier is not None and (held is None or earlier < held):
+            found[code] = at
+    return found
 
 
 def invited_at(codes: Iterable[str], candidates_path: Path = CANDIDATES_PATH) -> dict[str, str]:
@@ -707,7 +719,8 @@ def _invite_rows(
             _hours(statistics.median(hours)) if hours else "none",
             _plural(len(hours), "booking"),
             "median hours from the candidate's invited_at (data/candidates.yaml) to the booking's time in the "
-            "ledger (STATE_PATH), over every booking the line made that still stands"
+            "ledger (STATE_PATH), over each candidate's first booking the line made that was not taken back, its "
+            "slot still on the calendar or not (DR-027)"
             + (f"; {_plural(skipped, 'booking')} left out, no candidate or no time" if skipped else ""),
         )
     rows = [line]

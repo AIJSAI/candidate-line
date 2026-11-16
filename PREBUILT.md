@@ -94,3 +94,4 @@ Card 08 was written on 5 November, after James ruled the outbound call's shape w
 ## Built 15 November 2026
 
 - Card 09, three guards in code: `book_slot` reads a pick back unless the caller named its day and time, `answer_question` refuses in code a question on pay, dress code or other applicants that no named section answers, and a probe's hand-offs are stored and never sent (DR-026, this commit)
+- Card 10, the rolling calendar: each of the data's slots recurs every 14 days, and the ledger reads it at its first occurrence dated today or later, so the line always has slots ahead and a slot never moves while anyone could still be waiting for it; a stored booking off the calendar is kept as history and read past (DR-027, this commit)

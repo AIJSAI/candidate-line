@@ -32,7 +32,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 from candidate_line.settings import Settings
+from candidate_line.tools import rolling
 from candidate_line.tools.codes import code_digits, code_label
 
 DATA = Path(__file__).resolve().parents[2] / "data"
@@ -145,7 +146,17 @@ _DIAL_FIELDS = frozenset(
     }
 )
 _DIAL_STAMPS = frozenset({"due_at", "claimed_at", "placed_at", "answered_at", "ended_at"})
-_OVERLAY_KEYS = ("bookings", "moves", "callbacks", "calls", "applications", "answers", "dials", "opt_outs")
+_OVERLAY_KEYS = (
+    "bookings",
+    "past_bookings",
+    "moves",
+    "callbacks",
+    "calls",
+    "applications",
+    "answers",
+    "dials",
+    "opt_outs",
+)
 
 log = logging.getLogger("candidate_line.ledger")
 
@@ -204,7 +215,8 @@ class Candidate:
     role: str
     stage: str
     invited_at: str
-    booked_slot: str | None  # as the data file has it; Ledger.booked_slot adds the overlay
+    # As the data file has it, moved with the calendar (DR-027); Ledger.booked_slot adds the overlay.
+    booked_slot: str | None
     moves_used: int
     callback_requested: bool
 
@@ -499,9 +511,115 @@ def load_role_plans(path: Path = ROLES_PATH) -> tuple[dict[str, _RolePlan], dict
     return plans, {s.id: s for s in sorted(rows, key=lambda s: s.start)}
 
 
+@dataclass(frozen=True)
+class Calendar:
+    """The calendar for one Central date: each first-round and interview slot at its current occurrence, each data
+    candidate's booked slot id moved with its slot, and the rule for a booking an earlier call stored (spec 3,
+    DR-027)."""
+
+    # The Central date it reads for; None for a now with no zone, which reads the data as written.
+    day: date | None
+    slots: Mapping[str, Slot]
+    interview_slots: Mapping[str, Slot]
+    booked: Mapping[str, str | None]  # candidate code to the data's booking, at its slot's current occurrence
+    first: frozenset[str]  # the ids that read at their own date in the data
+    held_in_data: frozenset[str]  # ids the data's holders hold at this occurrence
+
+    def any_slot(self, slot_id: str) -> Slot | None:
+        return self.slots.get(slot_id) or self.interview_slots.get(slot_id)
+
+    def held_slot(self, record: object) -> Slot | None:
+        """The slot a stored booking holds now: its id is on this calendar, and it was made before that slot starts
+        and no more than 21 days before (`rolling.counts`). None when the record is history, or no booking."""
+        if not isinstance(record, Mapping) or not isinstance(record.get("slot_id"), str):
+            return None
+        slot = self.any_slot(record["slot_id"])
+        # A slot the data holds is never a stored booking's: its holder holds it from the moment it exists.
+        if slot is None or slot.id in self.held_in_data:
+            return None
+        if not rolling.counts(_instant(record.get("at")), slot.start, slot.id in self.first):
+            return None
+        return slot
+
+    def held_id(self, record: Mapping[str, Any]) -> str | None:
+        """The slot id a stored booking holds now, or None when it is history. A stored id that no occurrence can have
+        (not in the canonical shape, or naming no real date) reads as it always has: held, by an id no slot has."""
+        slot = self.held_slot(record)
+        if slot is not None:
+            return slot.id
+        sid = record.get("slot_id")
+        # An id no occurrence can ever have (not the data's canonical shape, or naming no real date) reads as it
+        # always has: held, by an id no slot has.
+        canonical = isinstance(sid, str) and normalise_slot_id(sid) == sid and rolling.names_a_date(sid)
+        return sid if isinstance(sid, str) and not canonical else None
+
+
+class CalendarSource:
+    """The data's slots, read once, and the calendar they make at any moment. The calendar depends on the clock at
+    the moment it is read, not when the process started, so a line that runs for weeks rolls on its own; the last
+    day's calendar is kept, because it changes only at midnight Central."""
+
+    def __init__(
+        self,
+        slots: Mapping[str, Slot],
+        interview_slots: Mapping[str, Slot],
+        booked: Mapping[str, str | None] | None = None,
+    ) -> None:
+        # Each set recurs every 14 days on its own, so each must span less than that, or two of its slots would read
+        # as the same date and time (DR-027).
+        rolling.check_span((s.start for s in slots.values()), "the first-round slots")
+        for recruiter in sorted({s.interviewer for s in interview_slots.values()}):
+            rolling.check_span(
+                (s.start for s in interview_slots.values() if s.interviewer == recruiter),
+                f"the interview slots of {recruiter}",
+            )
+        # All the sets together too: the calendar keys every slot by its id, so two sets whose occurrences fell on
+        # one date and time would share an id and one slot would vanish.
+        rolling.check_span(
+            (s.start for s in (*slots.values(), *interview_slots.values())), "the data's slots together"
+        )
+        self._slots = dict(slots)
+        self._interview_slots = dict(interview_slots)
+        self._booked = dict(booked or {})
+        self._cached: Calendar | None = None
+
+    @classmethod
+    def from_files(cls, slots_path: Path = SLOTS_PATH, roles_path: Path = ROLES_PATH) -> CalendarSource:
+        """For a page that reads the state file itself and must never open a Ledger over it (the cockpit)."""
+        return cls(_load_slots(slots_path), load_role_plans(roles_path)[1])
+
+    def at(self, now: datetime) -> Calendar:
+        today = rolling.central_date(now)
+        cached = self._cached
+        if cached is not None and cached.day == today:
+            return cached
+        slots = rolling.roll(self._slots, today)
+        interview = rolling.roll(self._interview_slots, today)
+        data = self._slots | self._interview_slots
+        moved = {sid: rolling.current(slot, today) for sid, slot in data.items()}
+        booked = {code: moved[sid].id if sid in moved else sid for code, sid in self._booked.items()}
+        first = frozenset(slot.id for sid, slot in moved.items() if slot is data[sid])
+        held_in_data = frozenset(sid for sid in booked.values() if sid) | frozenset(
+            s.id for s in (*slots.values(), *interview.values()) if s.held_by
+        )
+        cached = Calendar(
+            day=today,
+            slots=slots,
+            interview_slots=interview,
+            booked=booked,
+            first=first,
+            held_in_data=held_in_data,
+        )
+        self._cached = cached
+        return cached
+
+
 def _empty_overlay() -> dict[str, Any]:
     return {
         "bookings": {},
+        # A booking that was history when its holder booked again, each with its code, kept and never deleted
+        # (spec 3, DR-027); only a deletion request or the end of retention removes one.
+        "past_bookings": [],
         "moves": [],
         "callbacks": [],
         "calls": {},
@@ -558,9 +676,13 @@ class Ledger:
         self._pin_key = pin_key
         self._candidates, self._pins = _load_candidates(Path(candidates_path))
         self._by_digits = {code_digits(code): code for code in self._candidates}
-        self._slots = _load_slots(Path(slots_path))
         self._fixtures, self._applicant_pins, self._consent_texts = load_applications(Path(applications_path))
-        self._roles, self._interview_slots = load_role_plans(Path(roles_path))
+        self._roles, interview_slots = load_role_plans(Path(roles_path))
+        self._calendars = CalendarSource(
+            _load_slots(Path(slots_path)),
+            interview_slots,
+            {code: c.booked_slot for code, c in self._candidates.items()},
+        )
         self._overlay = _empty_overlay()
         self._seen: tuple[int, int] | None = None
         # When this ledger last found the state file unreadable (F6), for the log and the operator.
@@ -591,9 +713,14 @@ class Ledger:
     # Reads.
 
     def candidate(self, code: object) -> Candidate | None:
+        """The candidate, with the data's booked slot as the calendar reads it now."""
         digits = code_digits(code)
         found = self._by_digits.get(digits) if digits else None
-        return self._candidates.get(found) if found else None
+        cand = self._candidates.get(found) if found else None
+        if cand is None or not cand.booked_slot:
+            return cand
+        moved = self._calendar().booked.get(cand.code)
+        return cand if moved == cand.booked_slot else replace(cand, booked_slot=moved)
 
     def applicant(self, code: object) -> Applicant | None:
         """An application by its code, from the fixtures or from intake; None for a code that is neither."""
@@ -640,20 +767,25 @@ class Ledger:
     def slot(self, slot_id: object) -> Slot | None:
         """A first-round slot of data/slots.yaml; a recruiter's interview slot is found with `interview_slot`."""
         sid = normalise_slot_id(slot_id)
-        return self._slots.get(sid) if sid else None
+        return self._calendar().slots.get(sid) if sid else None
+
+    def calendar(self) -> Calendar:
+        """The calendar as it reads at this moment: each of the data's slots at its current occurrence (spec 3, DR-027)."""
+        return self._calendar()
 
     def interview_slot(self, slot_id: object) -> Slot | None:
         sid = normalise_slot_id(slot_id)
-        return self._interview_slots.get(sid) if sid else None
+        return self._calendar().interview_slots.get(sid) if sid else None
 
     def find_slot(self, text: object, recruiter: str | None = None) -> Slot | None:
         """A slot by its id or by its spoken label, since a model sometimes passes the words it read out. With a
         recruiter, only that recruiter's interview slots are searched, so an applicant never books a first-round
         slot and a candidate never books an interview slot."""
+        cal = self._calendar()
         pool = (
-            {k: s for k, s in self._interview_slots.items() if s.interviewer == recruiter}
+            {k: s for k, s in cal.interview_slots.items() if s.interviewer == recruiter}
             if recruiter is not None
-            else self._slots
+            else cal.slots
         )
         sid = normalise_slot_id(text)
         if sid and sid in pool:
@@ -665,7 +797,7 @@ class Ledger:
         with self._lock:
             self._refresh()
             sid = self._booked_id(code)
-            return self._any_slot(sid) if sid else None
+            return self._calendar().any_slot(sid) if sid else None
 
     def state(self, code: str) -> dict[str, Any]:
         """A candidate's fields as data/candidates.yaml names them, after every change the line has made; for an
@@ -697,15 +829,17 @@ class Ledger:
         with self._lock:
             self._refresh()
             holders = self._holders()
+            cal = self._calendar()
             pool = (
-                [s for s in self._interview_slots.values() if s.interviewer == recruiter]
+                [s for s in cal.interview_slots.values() if s.interviewer == recruiter]
                 if recruiter is not None
-                else list(self._slots.values())
+                else list(cal.slots.values())
             )
             found = [s for s in pool if self._is_open(s, holders) and (day is None or day.matches(s.start))]
             return found[:limit]
 
     def bookings(self) -> dict[str, dict[str, Any]]:
+        """Each code's booking record as stored, one that is history included (DR-027)."""
         with self._lock:
             self._refresh()
             return copy.deepcopy(self._overlay["bookings"])
@@ -765,8 +899,8 @@ class Ledger:
             return self._is_opted_out(self._canonical(code) if code else None, number_hmac)
 
     def call_ids(self, code: str) -> set[str]:
-        """The calls an application's records name (its answers, its screen, its dials and its callbacks), so a
-        deletion request can remove their traces too (spec 9.13)."""
+        """The calls an application's records name (its answers, its screen, its bookings, past ones included, its
+        move requests, its dials and its callbacks), so a deletion request can remove their traces too (spec 9.13)."""
         with self._lock:
             self._refresh()
             return self._call_ids(self._canonical(code))
@@ -839,8 +973,12 @@ class Ledger:
                 raise LedgerError("not_open", "That slot is not open.")
             record = {"slot_id": found.id, "at": self._stamp_now(), "call_id": call_id}
             booked = code
+            # Reaching here, any booking stored for this code is history: it is kept, never written over.
+            earlier = self._overlay["bookings"].get(booked)
 
             def change(overlay: dict[str, Any]) -> None:
+                if earlier:
+                    overlay["past_bookings"].append({"code": booked, **earlier})
                 overlay["bookings"][booked] = record
 
             self._commit(change)
@@ -1413,6 +1551,11 @@ class Ledger:
         ids.append(screen.get("call_id") if isinstance(screen, dict) else None)
         ids += [d.get("call_sid") for d in overlay["dials"] if d.get("code") == code]
         ids += [c.get("call_id") for c in overlay["callbacks"] if c.get("code") == code]
+        booking = overlay["bookings"].get(code)
+        ids.append(booking.get("call_id") if isinstance(booking, dict) else None)
+        ids += [b.get("call_id") for b in overlay["past_bookings"] if b.get("code") == code]
+        # Every record _remove takes out that names a call: its move requests too.
+        ids += [m.get("call_id") for m in overlay["moves"] if m.get("code") == code]
         return {str(i) for i in ids if isinstance(i, str) and i}
 
     def _codes_for_number(self, hashed: str) -> set[str]:
@@ -1455,7 +1598,10 @@ class Ledger:
             or code in overlay["answers"]
             or code in overlay["bookings"]
             or any(d.get("code") == code for d in overlay["dials"])
-            or any(c.get("code") == code for c in overlay["callbacks"] + overlay["moves"])
+            or any(
+                c.get("code") == code
+                for c in overlay["callbacks"] + overlay["moves"] + overlay["past_bookings"]
+            )
         )
 
     def _remove(self, overlay: dict[str, Any], code: str, why: str, stamp: str) -> None:
@@ -1472,6 +1618,7 @@ class Ledger:
             }
         overlay["answers"].pop(code, None)
         overlay["bookings"].pop(code, None)
+        overlay["past_bookings"] = [b for b in overlay["past_bookings"] if b.get("code") != code]
         overlay["dials"] = [d for d in overlay["dials"] if d.get("code") != code]
         overlay["callbacks"] = [c for c in overlay["callbacks"] if c.get("code") != code]
         overlay["moves"] = [m for m in overlay["moves"] if m.get("code") != code]
@@ -1489,21 +1636,32 @@ class Ledger:
             raise LedgerError("codes_exhausted", "Every application code is in use.")
         return code_label(secrets.choice(free))
 
+    def _calendar(self) -> Calendar:
+        """The calendar as it reads at this moment (DR-027)."""
+        return self._calendars.at(self._now())
+
     def _booked_id(self, code: str) -> str | None:
+        """The overlay's booking while it holds a slot now; else the data's, at its slot's current occurrence, so a
+        candidate whose stored booking is history reads as the data has them (DR-027). No stored booking can hold
+        that occurrence: it does not exist until the day after the one before it, nobody is offered it, and
+        Calendar.held_slot gives no stored booking a slot the data holds, whoever wrote the record."""
+        cal = self._calendar()
         held = self._overlay["bookings"].get(code)
         if held:
-            return str(held["slot_id"])
-        cand = self._candidates.get(code)
-        return cand.booked_slot if cand else None
-
-    def _any_slot(self, slot_id: str) -> Slot | None:
-        return self._slots.get(slot_id) or self._interview_slots.get(slot_id)
+            sid = cal.held_id(held)
+            if sid is not None:
+                return sid
+        return cal.booked.get(code)
 
     def _holders(self) -> dict[str, str]:
-        held = {s.id: s.held_by for s in self._slots.values() if s.held_by}
-        held |= {s.id: s.held_by for s in self._interview_slots.values() if s.held_by}
-        held |= {c.booked_slot: c.code for c in self._candidates.values() if c.booked_slot}
-        held |= {str(b["slot_id"]): code for code, b in self._overlay["bookings"].items()}
+        cal = self._calendar()
+        held = {s.id: s.held_by for s in cal.slots.values() if s.held_by}
+        held |= {s.id: s.held_by for s in cal.interview_slots.values() if s.held_by}
+        held |= {sid: code for code, sid in cal.booked.items() if sid}
+        for code, b in self._overlay["bookings"].items():
+            sid = cal.held_id(b)
+            if sid is not None:
+                held[sid] = code
         return held
 
     def _is_open(self, slot: Slot, holders: dict[str, str]) -> bool:
@@ -1570,7 +1728,7 @@ class Ledger:
                 for code, b in bookings.items()
                 if isinstance(b, dict) and isinstance(b.get("slot_id"), str)
             }
-        for key in ("moves", "callbacks", "opt_outs"):
+        for key in ("past_bookings", "moves", "callbacks", "opt_outs"):
             items = raw.get(key)
             if isinstance(items, list):
                 overlay[key] = [dict(item) for item in items if isinstance(item, dict)]

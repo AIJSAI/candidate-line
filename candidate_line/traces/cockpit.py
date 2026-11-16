@@ -7,7 +7,9 @@ escaped by hand in one place. The styling is inline and the pages carry no scrip
 network at all; the handlers and the form are what card 06 wires into, so they stay as they are.
 
 Why the applicant pages read the state file and never the Ledger: a ledger that opens a broken file moves it
-aside, and a page that only reads must never move the live line's file (as scorecard.ledger_bookings). Why the list
+aside, and a page that only reads must never move the live line's file (as scorecard.ledger_bookings). The calendar
+a booking is read against is the ledger's own CalendarSource over data/ alone, so a page says the slot as the line
+reads it now and never a date the roll has left behind (DR-027). Why the list
 has no sort, no filter, no colour and no count by answer: the line compares no applicant with another, and a page
 that ranked or tallied them by answer would do it for the line (spec 5.1, DR-025 section 16).
 """
@@ -28,8 +30,16 @@ from fastapi import FastAPI, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from candidate_line.settings import Settings
-from candidate_line.tools.ledger import APPLICATIONS_PATH, ROLES_PATH, load_applications, load_role_plans
+from candidate_line.tools.ledger import (
+    APPLICATIONS_PATH,
+    ROLES_PATH,
+    Calendar,
+    CalendarSource,
+    load_applications,
+    spoken_label,
+)
 from candidate_line.tools.roles import with_unit
+from candidate_line.tools.rolling import start_of_id
 from candidate_line.traces.store import DEFAULT_PATH, CallRow, EscalationRow, SpanRow, TraceStore
 
 CENTRAL = ZoneInfo("America/Chicago")
@@ -193,14 +203,14 @@ def _records(state: Mapping[str, Any], key: str, kind: type) -> Any:
     return value if isinstance(value, kind) else kind()
 
 
-def read_roles(path: Path = ROLES_PATH) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """The roles as posted, by id, and every interview slot's spoken label by id (data/roles.yaml)."""
+def read_roles(path: Path = ROLES_PATH) -> dict[str, dict[str, Any]]:
+    """The roles as posted, by id (data/roles.yaml). A slot's words come from the calendar as it reads now
+    (`calendar_at`), never from the file's own dates, which the roll leaves behind (DR-027)."""
     try:
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
-        return {}, {}
-    roles = {str(r["id"]): r for r in doc.get("roles") or []}
-    return roles, {sid: s.label for sid, s in load_role_plans(path)[1].items()}
+        return {}
+    return {str(r["id"]): r for r in doc.get("roles") or []}
 
 
 def applications(
@@ -276,14 +286,42 @@ def _answers(state: Mapping[str, Any], code: str) -> tuple[dict[str, Any], dict[
     return by_question, screen
 
 
-def _booked(state: Mapping[str, Any], code: str) -> str | None:
+def calendar_at(roles_path: Path, now: datetime) -> Calendar:
+    """The line's calendar as it reads at `now`, from data/ alone: no Ledger, so no state file is opened."""
+    return CalendarSource.from_files(roles_path=roles_path).at(now)
+
+
+def _booked(state: Mapping[str, Any], code: str, calendar: Calendar, now: datetime) -> str | None:
+    """The applicant's booking in words: the slot as the calendar reads it now; a booking that is history (its slot
+    rolled off the calendar, or the id is a year-old one) as the date it named when it was made and that it is off
+    the calendar, with its year when that is not now's, since the same day and month fall on another weekday a year
+    on; one of a slot on the calendar that it does not hold, as a booking the line does not count; an id that names
+    no date, or one with no stamp, as stored. Never a date the id does not hold."""
     booking = _records(state, "bookings", dict).get(code)
-    return str(booking["slot_id"]) if isinstance(booking, dict) and booking.get("slot_id") else None
+    if not isinstance(booking, dict) or not booking.get("slot_id"):
+        return None
+    sid = str(booking["slot_id"])
+    held = calendar.held_slot(booking)
+    if held is not None:
+        return held.label
+    start = start_of_id(sid, _instant(booking.get("at")))
+    if start is None:
+        return sid
+    words = spoken_label(start)
+    if start.year != now.astimezone(CENTRAL).year:
+        words = words.replace(" at ", f" {start.year} at ", 1)
+    on = calendar.any_slot(sid)
+    if on is not None and on.start == start:
+        # The slot is on the calendar, but this record does not hold it (made more than 21 days before, or after it
+        # started): the line does not count it, and the slot may be someone else's.
+        return f"{words}, a booking the line does not count"
+    if start > now:
+        # Ahead of the calendar's 14 days: not on it yet, so never "no longer".
+        return f"{words}, a slot not on the line's calendar"
+    return f"{words}, a slot no longer on the line's calendar"
 
 
-def line_status(
-    state: Mapping[str, Any], app: Mapping[str, Any], slot_labels: Mapping[str, str], now: datetime
-) -> str:
+def line_status(state: Mapping[str, Any], app: Mapping[str, Any], calendar: Calendar, now: datetime) -> str:
     """The line's status for one application, in words, never a verdict on the applicant."""
     code = str(app.get("code"))
     reason = app.get("not_dialled")
@@ -294,9 +332,9 @@ def line_status(
         return _NOT_DIALLED["no_consent"]
     if _opt_out(state, app) is not None:
         return "opted out"
-    booked = _booked(state, code)
+    booked = _booked(state, code, calendar, now)
     if booked:
-        return f"booked: {slot_labels.get(booked, booked)}"
+        return f"booked: {booked}"
     _, screen = _answers(state, code)
     if screen is not None and screen.get("promised_by"):
         return f"recruiter call promised by {central(screen['promised_by'])}"
@@ -344,7 +382,11 @@ def _screening_call(state: Mapping[str, Any], code: str) -> str | None:
 
 
 def outcome_words(
-    state: Mapping[str, Any], app: Mapping[str, Any], role: Mapping[str, Any], slot_labels: Mapping[str, str]
+    state: Mapping[str, Any],
+    app: Mapping[str, Any],
+    role: Mapping[str, Any],
+    calendar: Calendar,
+    now: datetime,
 ) -> str:
     """What the line did, in plain words for the recruiter. Never passed, failed, qualified or rejected: a person
     reads the answers and decides the application."""
@@ -364,10 +406,10 @@ def outcome_words(
         return (
             f"{answered} of {len(posted)} posted questions answered; the questions were not finished." + stop
         )
-    booked = _booked(state, code)
+    booked = _booked(state, code, calendar, now)
     head = "Every posted question was answered."
     if booked:
-        return f"{head} The line booked an interview: {slot_labels.get(booked, booked)}.{stop}"
+        return f"{head} The line booked an interview: {booked}.{stop}"
     promised = screen.get("promised_by")
     if screen.get("result") == "met" and promised:
         return f"{head} No interview time was open, so the line promised a recruiter call by {central(promised)}.{stop}"
@@ -390,7 +432,7 @@ def _cell(label: str, value: str) -> str:
 def applicants_page(
     state: Mapping[str, Any] | None,
     roles: Mapping[str, Mapping[str, Any]],
-    slot_labels: Mapping[str, str],
+    calendar: Calendar,
     applications_path: Path,
     now: datetime,
 ) -> str:
@@ -419,7 +461,7 @@ def applicants_page(
             f"<td>{escape(str(role.get('title') or app.get('role') or ''))}</td>"
             f"<td class='when'>{escape(central(app.get('received_at')))}</td>"
             f"<td>{escape(str(consent.get('version') or ''))}, {agreed}</td>"
-            f"<td>{escape(line_status(state, app, slot_labels, now))}</td>"
+            f"<td>{escape(line_status(state, app, calendar, now))}</td>"
             f"<td class='num'>{attempts}</td></tr>"
         )
     table = (
@@ -433,7 +475,7 @@ def applicant_page(
     state: Mapping[str, Any],
     app: Mapping[str, Any],
     roles: Mapping[str, Mapping[str, Any]],
-    slot_labels: Mapping[str, str],
+    calendar: Calendar,
     now: datetime,
 ) -> str:
     code = str(app.get("code"))
@@ -478,7 +520,7 @@ def applicant_page(
         "<th>The Posted Reason</th><th>Answer</th><th>The Applicant's Words</th><th>When</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
     )
-    outcome = f"<p>{escape(outcome_words(state, app, role, slot_labels))}</p>"
+    outcome = f"<p>{escape(outcome_words(state, app, role, calendar, now))}</p>"
     dial_rows = []
     for d in sorted(_dials(state, code), key=lambda d: int(d.get("attempt") or 0)):
         sid = d.get("call_sid")
@@ -620,14 +662,18 @@ def create_cockpit(
 
     @app.get("/applicants", response_class=HTMLResponse)
     def applicants_list() -> str:
-        roles, labels = read_roles(roles_path)
-        return applicants_page(read_state(state_path), roles, labels, applications_path, clock())
+        roles = read_roles(roles_path)
+        at = clock()
+        return applicants_page(
+            read_state(state_path), roles, calendar_at(roles_path, at), applications_path, at
+        )
 
     @app.get("/applicants/{code}", response_class=HTMLResponse)
     def applicant(code: str) -> str:
         state, found = _one(code)
-        roles, labels = read_roles(roles_path)
-        return applicant_page(state, found, roles, labels, clock())
+        roles = read_roles(roles_path)
+        at = clock()
+        return applicant_page(state, found, roles, calendar_at(roles_path, at), at)
 
     @app.post("/applicants/{code}/read")
     def read(code: str, by: str = Form(...), opened_at: str = Form(...)) -> RedirectResponse:

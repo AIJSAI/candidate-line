@@ -92,6 +92,7 @@ Commit: this commit
 - **One more one-time miss, 2026-11-05, 19:41 CT, CL-032 by voice on image f12c533:** asked for a salary range, the model answered from the two sections the FAQ lookup returned as neighbours (F1.1 and F7.1, which say nothing about pay) that the FAQ gives no range, with the citations, instead of calling for the refusal line; no number was invented. The rerun a minute later said the refusal line word for word and raised the write-up. The cure in code, recorded and not built: `answer_question` decides the refusal when the matched sections hold none of the question's content words, so the model never chooses between citing and refusing (a section 6 contract change).
 
 - 2026-11-15: both follow-ups above, the read-back before a booking and the refusal when the named sections miss the question (as a narrow rule on the topics the FAQ does not answer, after a word-overlap rule refused too many questions a section answers), were built as guards in code in DR-026 (card 09).
+- 2026-11-15, card 10: each slot of the deployed line's calendar now recurs every two weeks (DR-027). A case that names a date (a slot id or a day) matches the deployed line's calendar until its own date has passed; from midnight Central after that date, the slot it names reads 14 days later under another id. Every such case still passes in text mode at the pinned clock, where the calendar is the data's as written. Carrying their dates to the live calendar is not built.
 
 ## Say it like this
 
