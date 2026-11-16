@@ -50,7 +50,7 @@ Parameters:
     Description: The length cap of an outbound call; Twilio's TimeLimit is this plus 60 seconds.
   BudgetStopUsd:
     Type: Number
-    Default: 45
+    Default: 55
     Description: Actual monthly spend at which the budget action denies the task role, closing the line.
   BrainProvider:
     Type: String

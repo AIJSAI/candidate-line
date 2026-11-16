@@ -31,6 +31,8 @@ Why not App Runner: no official WebSocket support found (searched 2026-11-04; co
 | Optional WAF with one rule | 6 USD plus 0.60 per million requests (5.00 a web ACL, 1.00 a rule, prorated hourly) | aws.amazon.com/waf/pricing |
 | **Total** | **about 29 to 31 USD without WAF, 35 to 37 with it** | |
 
+Measured on 2026-11-15, after nine days up: about 1.50 USD a day, 45 to 46 USD a month, because the table priced no public IPv4 address, one WAF rule and five secrets where the stack has three addresses, two rules and seven secrets (DR-023, Evidence). The stop moved to 55 USD that day.
+
 Per call on top: about 0.18 USD for a five-minute call (DR-001: Transcribe, Polly, Haiku 5.5, Twilio, each at its rate read 2026-11-01). The ruling's ceiling is about 40 USD a month; the estimate is under it either way, and the Mac tunnel's 0 USD goes away with the Mac dependency.
 
 ## 4. The steps, in order
