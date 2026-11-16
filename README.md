@@ -1,4 +1,4 @@
-# Candidate Line
+# Candidate Line: Voice AI Recruiting Assistant
 
 ![tests](https://github.com/AIJSAI/candidate-line/actions/workflows/ci.yml/badge.svg)
 
