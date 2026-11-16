@@ -1,7 +1,7 @@
 # Prompt card 09: three guards in code
 
 Work item: three behaviours that rested on the model's judgment become guards in code, the way the screening gate is (`candidate_line/tools/rules.py`, DR-025). Each failed once in the live proof of 2026-11-05 and was recorded as a follow-up in DR-024 and DR-013.
-Record: `docs/decisions/DR-026-three-guards-in-code.md` (DRAFT). The spec lines come first (AGENTS.md rule 2): spec 3.3 and 3.8 for guard 1, section 6 for guard 2, section 7 for guard 3. No eval case is added (rule 4): CL-026 and CL-032 are the cases guards 1 and 2 serve, and guard 3 is proven by unit tests.
+Record: `docs/decisions/DR-026-three-guards-in-code.md`. The spec lines come first (AGENTS.md rule 2): spec 3.3 and 3.8 for guard 1, section 6 for guard 2, section 7 for guard 3. No eval case is added (rule 4): CL-026 and CL-032 are the cases guards 1 and 2 serve, and guard 3 is proven by unit tests.
 
 ## Paste this
 
