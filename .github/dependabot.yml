@@ -1,0 +1,48 @@
+# shipyard-baseline: dependabot-python: v7 (candidate-line: uv, docker and github-actions at /)
+# Weekly, grouped by minor and patch; majors arrive as their own PRs. Security updates arrive on their own.
+version: 2
+updates:
+  - package-ecosystem: uv            # swap to `pip` for a requirements.txt repo without uv.lock
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    groups:
+      python-minor-patch:              # majors arrive as their own PRs, so one failing major never stalls the patches
+        update-types: ["minor", "patch"]
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    groups:
+      docker-minor-patch:              # majors arrive as their own PRs, so one failing major never stalls the patches
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: python         # follows the runtime line (.python-version, CI's python-version), never a minor ahead of it
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    groups:
+      actions-minor-patch:            # majors (node24 action lines) arrive as their own PRs
+        update-types: ["minor", "patch"]
+    ignore:
+      # Moved by hand only (fleet baseline); no workflow here uses it today.
+      - dependency-name: anthropics/claude-code-action
