@@ -1,0 +1,58 @@
+# shipyard-baseline: dependabot-python: v7 (candidate-line: adds a docker entry for the Dockerfile at /, in the same form)
+# Weekly, grouped: one Python PR (uv.lock / requirements) and one github-actions PR per week; security updates arrive
+# as their own PRs the moment an advisory lands (ON for every AIJSAI repo since 2026-10-23).
+# v6: the github-actions entry ignores anthropics/claude-code-action (shipyard #172). Dependabot's `ignore` holds for
+# its security updates too, and the claude.yml pin moves by hand with it (shipyard docs/claude-review.md, "Dependabot").
+# v7: no /.github pip entry (shipyard docs/lock-fix.md, "The audit-tool tree"). Dependabot cannot keep the hashed
+# audit tool tree: it resolves with pip-compile, which has no --override, so a bump of the tree drops the override pins
+# and a bump of requirements-audit.overrides.txt (a requirements file to it) leaves the tree behind; either way the
+# overrides check fails. Every audit-tool pull request it opened was closed unmerged or is held red (five since
+# 2026-11-29). The tree is recompiled with its header's command (operating-partner's audit-tools-refresh.yml does it
+# monthly); its alerts stay open on the dependency graph and in the platform watch until then.
+version: 2
+updates:
+  - package-ecosystem: uv            # swap to `pip` for a requirements.txt repo without uv.lock
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    groups:
+      python-minor-patch:              # majors arrive as their own PRs, so one failing major never stalls the patches
+        update-types: ["minor", "patch"]
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    groups:
+      docker-minor-patch:              # majors arrive as their own PRs, so one failing major never stalls the patches
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: python         # follows the runtime line (.python-version, CI's python-version), never a minor ahead of it
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Chicago
+    cooldown:
+      default-days: 7                 # a fresh release ages a week before it is proposed (version updates only; security updates never wait)
+    groups:
+      actions-minor-patch:            # majors (node24 action lines) arrive as their own PRs
+        update-types: ["minor", "patch"]
+    ignore:
+      # Moved by hand only. claude-review.yml is a byte copy of shipyard's claude-review template, which moves the pin
+      # there (shipyard #172); a Dependabot PR cannot prove a newer tag reviews.
+      - dependency-name: anthropics/claude-code-action
