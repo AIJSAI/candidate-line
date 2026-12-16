@@ -1,14 +1,5 @@
-# shipyard-baseline: dependabot-python: v7 (candidate-line: adds a docker entry for the Dockerfile at /, in the same form)
-# Weekly, grouped: one Python PR (uv.lock / requirements) and one github-actions PR per week; security updates arrive
-# as their own PRs the moment an advisory lands (ON for every AIJSAI repo since 2026-10-23).
-# v6: the github-actions entry ignores anthropics/claude-code-action (shipyard #172). Dependabot's `ignore` holds for
-# its security updates too, and the claude.yml pin moves by hand with it (shipyard docs/claude-review.md, "Dependabot").
-# v7: no /.github pip entry (shipyard docs/lock-fix.md, "The audit-tool tree"). Dependabot cannot keep the hashed
-# audit tool tree: it resolves with pip-compile, which has no --override, so a bump of the tree drops the override pins
-# and a bump of requirements-audit.overrides.txt (a requirements file to it) leaves the tree behind; either way the
-# overrides check fails. Every audit-tool pull request it opened was closed unmerged or is held red (five since
-# 2026-11-29). The tree is recompiled with its header's command (operating-partner's audit-tools-refresh.yml does it
-# monthly); its alerts stay open on the dependency graph and in the platform watch until then.
+# shipyard-baseline: dependabot-python: v7 (candidate-line: uv, docker and github-actions at /)
+# Weekly, grouped by minor and patch; majors arrive as their own PRs. Security updates arrive on their own.
 version: 2
 updates:
   - package-ecosystem: uv            # swap to `pip` for a requirements.txt repo without uv.lock
@@ -53,6 +44,5 @@ updates:
       actions-minor-patch:            # majors (node24 action lines) arrive as their own PRs
         update-types: ["minor", "patch"]
     ignore:
-      # Moved by hand only. claude-review.yml is a byte copy of shipyard's claude-review template, which moves the pin
-      # there (shipyard #172); a Dependabot PR cannot prove a newer tag reviews.
+      # Moved by hand only (fleet baseline); no workflow here uses it today.
       - dependency-name: anthropics/claude-code-action
