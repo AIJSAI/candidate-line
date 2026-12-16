@@ -5,7 +5,7 @@
 # and the ledger outlive a restart.
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
-COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
 RUN useradd --create-home --uid 10001 line
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
