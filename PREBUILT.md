@@ -11,7 +11,7 @@ The teach-backs that Rule 1 required on the build days did not happen; the build
 
 | # | Item | Landed (date, sha) | Record | Teach-back |
 | - | - | - | - | - |
-| 0 | The repository skeleton: `KICKOFF.md`, `AGENTS.md` (draft), DR-000, DR-001 with its rule (draft), `docs/learn/`, this file, the `Makefile` stub, `.gitignore` | 2026-11-01, the first commit | DR-000, DR-001 | |
+| 0 | The repository skeleton: `KICKOFF.md`, `AGENTS.md` (draft), DR-000, DR-001 with its rule (draft), `docs/learn/` (moved out of this tree in December 2026), this file, the `Makefile` stub, `.gitignore` | 2026-11-01, the first commit | DR-000, DR-001 | |
 | 1 | AWS account, CLI profile with no long-lived key in a file, budget alarm, model access | 2026-11-02, a9c143e (Identity Center live 15:40 CT, old key inactive 15:46 CT; budget 11-01; model access: Haiku 4.5 on Bedrock, Haiku 5.5 on the Anthropic API) | DR-002, DR-003 | |
 | 2 | Twilio number (upgraded), tunnel, webhook | 2026-11-02, 9883c71 (number, webhook and tunnel live 15:16 CT; account and identity check by James) | DR-004, DR-005 | |
 | 3 | Arm A's audio path and turn loop, with a brain that only echoes; barge-in; the grace window after a final transcript | 2026-11-02, first real call 15:17 CT (code 7b90371, 2026-11-01); the grace window the same evening | DR-006 | |
