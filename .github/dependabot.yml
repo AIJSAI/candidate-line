@@ -1,4 +1,4 @@
-# shipyard-baseline: dependabot-python: v7 (candidate-line: uv, docker and github-actions at /)
+# Dependabot version updates for the uv lock file, the Dockerfile and the GitHub Actions workflows, all at /.
 # Weekly, grouped by minor and patch; majors arrive as their own PRs. Security updates arrive on their own.
 version: 2
 updates:
