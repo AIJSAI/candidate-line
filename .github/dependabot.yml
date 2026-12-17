@@ -1,8 +1,8 @@
-# shipyard-baseline: dependabot-python: v7 (candidate-line: uv, docker and github-actions at /)
+# Dependabot version updates for the uv lock file, the Dockerfile and the GitHub Actions workflows, all at /.
 # Weekly, grouped by minor and patch; majors arrive as their own PRs. Security updates arrive on their own.
 version: 2
 updates:
-  - package-ecosystem: uv            # swap to `pip` for a requirements.txt repo without uv.lock
+  - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
@@ -44,5 +44,5 @@ updates:
       actions-minor-patch:            # majors (node24 action lines) arrive as their own PRs
         update-types: ["minor", "patch"]
     ignore:
-      # Moved by hand only (fleet baseline); no workflow here uses it today.
+      # Moved by hand only; no workflow here uses it today.
       - dependency-name: anthropics/claude-code-action

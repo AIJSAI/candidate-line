@@ -254,7 +254,7 @@ def test_the_queue_sends_the_email_form_to_a_poster_that_has_one() -> None:
         reason="callback request from ACME-3233 (Hannah Haddad): relocation; best time tomorrow afternoon",
         suggested_action="call the candidate back",
         trace_url="http://127.0.0.1:8001/calls/CA1",
-        caller="***-***-0657",
+        caller="***-***-0142",
         raised_at="2026-11-04 20:15",
     )
     queue = EscalationQueue(store, SnsPoster(TOPIC, client=client))
@@ -266,7 +266,7 @@ def test_the_queue_sends_the_email_form_to_a_poster_that_has_one() -> None:
     body = published["Message"]
     assert "relocation; best time tomorrow afternoon" in body
     assert (
-        "***-***-0657" in body
+        "***-***-0142" in body
         and "call the candidate back" in body
         and "8:15 PM Central on Wednesday 4 November 2026" in body
     )
@@ -340,7 +340,7 @@ def test_the_ses_poster_sends_the_note_from_the_lines_name_to_the_operator() -> 
         reason="callback request from ACME-1022 (Mei Petrov): relocation; best time tomorrow afternoon",
         suggested_action="call the candidate back",
         trace_url="u",
-        caller="***-***-0657",
+        caller="***-***-0142",
         raised_at="2026-11-04 20:52",
     )
     SesPoster("ops@example.test", ["ops@example.test"], client=ses).post_escalation(e)
@@ -353,7 +353,7 @@ def test_the_ses_poster_sends_the_note_from_the_lines_name_to_the_operator() -> 
     assert body.startswith(
         "Mei Petrov (ACME-1022) asked the ACME candidate line for a callback: relocation; best time tomorrow afternoon."
     )
-    assert "The call came from ***-***-0657 at 8:52 PM Central on Wednesday 4 November 2026." in body
+    assert "The call came from ***-***-0142 at 8:52 PM Central on Wednesday 4 November 2026." in body
     assert "What to do: call the candidate back within one business day, as the FAQ promises (F8.2)." in body
     assert "Call record CA9" in body and "port-forward" not in body and "unsubscribe" not in body
 
