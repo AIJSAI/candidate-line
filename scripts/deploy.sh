@@ -176,7 +176,7 @@ except urllib.error.HTTPError as refused:
   brain-check)
     check_on_task || exit 1
     # The alert's only way out is the hand-off topic's email, and a subscriber removed from it leaves Publish still
-    # succeeding (DR-021), so the step reads the topic's count of confirmed subscriptions. It never prints the ARN.
+    # succeeding (DR-028), so the step reads the topic's count of confirmed subscriptions. It never prints the ARN.
     topic="$(masked aws cloudformation describe-stacks --profile "$ADMIN" --region "$REGION" --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='HandOffTopicArn'].OutputValue" --output text)" \
       || { echo "the stack's hand-off topic could not be read"; exit 1; }
     subs="$(masked aws sns get-topic-attributes --profile "$ADMIN" --region "$REGION" --topic-arn "$topic" --query 'Attributes.SubscriptionsConfirmed' --output text)" \
