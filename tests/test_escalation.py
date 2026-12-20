@@ -208,6 +208,28 @@ def test_a_failed_publish_is_recorded_by_its_code_and_never_with_the_account_id(
         SnsPoster(TOPIC, client=FakeSns(raises=TimeoutError("connect to sns.us-west-2"))).post("x")
 
 
+def test_the_sns_poster_publishes_a_note_under_its_own_subject_and_fails_by_code_alone() -> None:
+    """The brain check's alert (spec 10.4): a subject and a text of its own on the hand-off topic. The subject is
+    kept to one printable ASCII line within SNS's limit, and a refused publish names its code, never the account."""
+    client = FakeSns()
+    SnsPoster(TOPIC, client=client).publish(
+        "Candidate Line: the line answers again", "It replied.\n\nAt 2 PM."
+    )
+    assert client.published == [
+        {
+            "TopicArn": TOPIC,
+            "Subject": "Candidate Line: the line answers again",
+            "Message": "It replied.\n\nAt 2 PM.",
+        }
+    ]
+    SnsPoster(TOPIC, client=client).publish("a\nb\u00e9" + "x" * 200, "t")
+    subject = client.published[-1]["Subject"]
+    assert subject.startswith("a b ") and len(subject) == 100 and all(32 <= ord(c) < 127 for c in subject)
+    with pytest.raises(RuntimeError, match="SNS publish failed: AuthorizationError") as refused:
+        SnsPoster(TOPIC, client=FakeSns(raises=ClientError())).publish("s", "t")
+    assert "000000000000" not in str(refused.value)
+
+
 def test_the_sns_client_is_built_for_the_topics_own_region(monkeypatch: pytest.MonkeyPatch) -> None:
     import boto3
 

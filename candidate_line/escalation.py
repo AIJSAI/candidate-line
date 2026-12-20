@@ -381,6 +381,12 @@ class SnsPoster:
     def post(self, text: str) -> None:
         self._publish(SNS_SUBJECT, text)
 
+    def publish(self, subject: str, text: str) -> None:
+        """A note that is not a hand-off, under its own subject: the brain check's alert (spec 10.4). The subject is
+        made one line of printable ASCII within SNS's limit, as format_subject does for a hand-off."""
+        line = "".join(ch if 32 <= ord(ch) < 127 else " " for ch in subject)
+        self._publish(line[:SNS_SUBJECT_MAX], text)
+
     def _publish(self, subject: str, text: str) -> None:
         try:
             self._client.publish(TopicArn=self._topic_arn, Subject=subject, Message=text)

@@ -27,6 +27,7 @@ from xml.sax.saxutils import escape
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 
 from candidate_line.brain import Brain, ToolSpec, make_brain
+from candidate_line.brain.check import BrainWatch, note_poster
 from candidate_line.escalation import EscalationQueue, default_queue, is_probe_number
 from candidate_line.hooks import Hooks, default_hooks
 from candidate_line.outbound import OUTBOUND_TOOL_SPECS, PIN_ASK, number_hmac, number_key, outbound_opening
@@ -167,6 +168,9 @@ class Deps:
     clock: Callable[[], datetime] = _utc_now
     dialler: bool = False
     outbound_tools: Sequence[ToolSpec] = OUTBOUND_TOOL_SPECS
+    # The line's check of its own brain (spec 10, DR-028), run by the lifespan beside the dialler when set. The
+    # tests that are not about it leave it off, so no test calls a model.
+    brain_watch: BrainWatch | None = None
 
 
 def default_deps(settings: Settings) -> Deps:
@@ -194,6 +198,17 @@ def default_deps(settings: Settings) -> Deps:
         ),
         # The loop runs with dialling off too, because its retention sweep must (fix 16).
         dialler=True,
+        # On 2026-12-20 the key was dead and only a caller found out (DR-028). The echo brain has no model to check,
+        # and BRAIN_CHECK_MINUTES=0 turns the check off. The watch builds its own brain the way a call does.
+        brain_watch=(
+            BrainWatch(
+                lambda: make_brain(settings),
+                note_poster(settings.sns_topic_arn),
+                interval_s=settings.brain_check_minutes * 60,
+            )
+            if settings.brain_provider != "echo" and settings.brain_check_minutes
+            else None
+        ),
     )
 
 
@@ -246,11 +261,15 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
         if deps.warm_up:
             await _warm_up(deps)
         dialling = asyncio.create_task(dialler.run()) if deps.dialler else None
+        # The brain check is started and never awaited here, so startup and /health wait for no model call. Its
+        # model call runs on a daemon thread, so cancelling it below never waits for a provider that is not answering.
+        watching = asyncio.create_task(deps.brain_watch.run()) if deps.brain_watch is not None else None
         yield
-        if dialling is not None:
-            dialling.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await dialling
+        for task in (dialling, watching):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
         # A hand-off still queued when the process stops would die with the daemon worker (DR-013). Text mode
         # and the eval runner drain before they exit; the phone, which `make restart` stops mid-day, does too.
         if deps.escalations is not None:

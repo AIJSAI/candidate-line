@@ -1,7 +1,7 @@
 # Candidate Line. The targets the build plan names; each one is real now (see PREBUILT.md for when it landed).
 # `make trace last` passes `last` as a second goal, so `last` is a no-op target here.
 
-.PHONY: help up down restart dev tunnel webhook cockpit probe probe-dial probe-answer bakeoff voice-regression test secret eval baseline gate scorecard trace text last image deploy cockpit-forward line-off line-on dial-off dial-on apply forget
+.PHONY: help up down restart dev tunnel webhook cockpit probe probe-dial probe-answer bakeoff voice-regression test secret eval baseline gate scorecard trace text last image deploy cockpit-forward line-off line-on dial-off dial-on apply forget brain-check
 
 help:
 	@echo "make up          a build day in one command: tunnel, line on the Identity Center profile, number re-pointed, health"
@@ -24,8 +24,11 @@ help:
 	@echo "make scorecard   what the line did, each number with its method and n (TRACE_STORE_PATH, STATE_PATH)"
 	@echo "make trace last  the latest call's spans, in the terminal"
 	@echo "make text        the line in text mode (BRAIN_PROVIDER / BEDROCK_MODEL_ID from the environment)"
+	@echo "make brain-check one short model call on this Mac with the keychain's key; exits 0 on a pass, 1 on a failure (spec 10)"
 	@echo "make image       build the container image for linux/arm64 from the committed head (docs/deploy/PLAN.md)"
 	@echo "make deploy STEP=ecr|push|secrets|stack|url|status|probe-url   one step of scripts/deploy.sh against the AWS stack (DR-023)"
+	@echo "make deploy STEP=brain-check   the same check inside the running task, with the task's own key (DR-028)"
+	@echo "make deploy STEP=brain-key     the keychain's ANTHROPIC_API_KEY checked here, stored, the service restarted, the new task checked"
 	@echo "make line-off / line-on    the kill switch on the task: every call hears the closing line, and the dialler stops"
 	@echo "make dial-off / dial-on    the dialler's own stop on the task (var/no-dial); calls in go on (DR-025)"
 	@echo "make apply PIN=dddd [URL=http://127.0.0.1:8000] [PHONE=probe|operator] [ROLE=care-aide] [FIRST=Ama] [ZONE=America/Chicago]   a signed synthetic application for a walk"
@@ -95,6 +98,11 @@ trace:
 
 text:
 	. scripts/env.sh && AWS_PROFILE=$${AWS_PROFILE:-candidate-line} uv run python -m candidate_line.text_mode
+
+# One check of the brain on this Mac (spec 10.9), with the keychain's secrets as make text has them. It prints one
+# line and sends nothing.
+brain-check:
+	. scripts/env.sh && AWS_PROFILE=$${AWS_PROFILE:-candidate-line} uv run python -m candidate_line.brain.check
 
 last:
 	@:

@@ -50,6 +50,7 @@ Two things in one record, because the second exists only for the first. The reco
 
 - The outage's facts, each with where it was read, are under "What broke".
 - The fallback brain answered on the Mac on 2026-12-20 at about 2:16 PM Central: `BRAIN_PROVIDER=bedrock make text`, "How long does the interview process take?", answered from F1.2 with the section named, 2,483 ms, 5,533 tokens in and 114 out, n = 1. So the line had a way back without the dead key, by one stack parameter.
+- The tests on 2026-12-20, `STATE_PATH=":memory:" uv run pytest -q` on this Mac as CI runs it: 1,370 passed before card 11 and 1,397 after, the 27 new being 25 in `tests/test_brain_check.py` (the card's ten examples and the other criteria) and one each in `tests/test_settings.py` and `tests/test_escalation.py`; n = 1 run before and 2 after. The first run after failed one hand-off test that waits 2 seconds on the queue's thread (`test_a_call_out_dialled_to_the_probe_number_is_held`) while ruff ran beside it; it passed alone and in the second full run.
 - (To be filled: the tests' count, the check failing on a bad key and passing on a good one on the Mac with the live line untouched, the measured tokens of one check, the review.)
 
 ## Say it like this

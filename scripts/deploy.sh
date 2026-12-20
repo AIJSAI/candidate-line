@@ -2,7 +2,8 @@
 # Block 2, step by step, with the break-glass admin profile for the stack and the builder profile for reads.
 # Each step prints what it did and stops on the first failure; nothing here prints an account id, a secret, a
 # phone number or a full ARN. Usage: deploy.sh <step>   steps: ecr | push | secrets | stack | url | status |
-# probe-url | cockpit-forward | line-off | line-on | dial-off | dial-on | forget ACME-dddd | apply
+# probe-url | cockpit-forward | line-off | line-on | dial-off | dial-on | forget ACME-dddd | apply | brain-check |
+# brain-key
 set -eu
 ADMIN=candidate-line-admin; BUILD=candidate-line; REGION=us-east-1
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,6 +36,14 @@ store_secret() {
     printf '%s' "$value" | aws secretsmanager create-secret --profile "$ADMIN" --region "$REGION" --name "candidate-line/$1" --secret-string file:///dev/stdin >/dev/null
   fi
   echo "stored candidate-line/$1 (${#value} characters)"
+}
+# One brain check inside the running task, with the task's own key, provider and model (spec 10.9). The module
+# prints one line, the check's log words, which carry the class and status of an error and never a value. The
+# remote exit status does not come back through execute-command, so the step reads the words instead.
+check_on_task() {
+  out="$(on_task "python -m candidate_line.brain.check")" || true
+  printf '%s\n' "$out" | mask
+  printf '%s' "$out" | grep -q "brain check passed"
 }
 case "${1:?step}" in
   ecr)
@@ -149,5 +158,39 @@ except urllib.error.HTTPError as refused:
     print(refused.code, refused.read().decode()[:200])
     sys.exit(1)
 ' "$url" "${FIRST:-Ama}" "${ROLE:-care-aide}" "${ZONE:-America/Chicago}" "$pin" "${CONSENT_VERSION:-consent-2026-11-05}" ;;
+  brain-check)
+    check_on_task || { echo "the brain check failed in the running task; read the line's log for \"brain check\""; exit 1; } ;;
+  brain-key)
+    # A new model key onto the running line, in the order the cure of 2026-12-20 needed (DR-028, spec 10.9): the
+    # key answers on this Mac, it is stored, the service restarts, and the check runs in the new task. A running
+    # task keeps the key it started with, so only a restart puts a new one on the line.
+    key="$(keychain ANTHROPIC_API_KEY)" || key=""
+    [ -n "$key" ] || { echo "ANTHROPIC_API_KEY is not in the login keychain (make secret NAME=ANTHROPIC_API_KEY); nothing stored"; exit 2; }
+    # The check on this Mac first, so a dead key never reaches the line. The key goes to it in the environment of a
+    # subshell, set by the export builtin, never as an argument: no process's command line holds it. BRAIN_PROVIDER
+    # is pinned, because the step is about this key whatever brain this shell names.
+    ( export ANTHROPIC_API_KEY="$key"; cd "$ROOT" && BRAIN_PROVIDER=anthropic uv run python -m candidate_line.brain.check ) \
+      || { echo "the keychain's key failed the check on this Mac; nothing stored"; exit 1; }
+    unset key
+    # store_secret reads the keychain itself and hands the value to the AWS CLI on stdin, never on a command line.
+    store_secret ANTHROPIC_API_KEY
+    old="$(task_id)"
+    # A forced deployment on the service as it stands: update-service names no task definition, so the service keeps
+    # the revision it runs, with the same image tag, and no stack parameter is touched (the dialler's switch stays as
+    # the stack set it). ECS reads the secret's current value when the new task starts. MinimumHealthyPercent is 0,
+    # so the old task stops before the new one starts, and Twilio's fallback answers for that minute or two.
+    aws ecs update-service --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service candidate-line --force-new-deployment >/dev/null
+    echo "service restarting on its current task definition; waiting until it is stable (up to 10 minutes)"
+    aws ecs wait services-stable --profile "$ADMIN" --region "$REGION" --cluster candidate-line --services candidate-line \
+      || { echo "the service did not settle; run make deploy STEP=status, then make deploy STEP=brain-check"; exit 1; }
+    # Stable means one deployment and its one task running, so the only running task is the new one. task_id takes
+    # the first task listed, so the step makes sure it is the only one and not the task that was stopped.
+    running="$(aws ecs list-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service-name candidate-line --desired-status RUNNING --query 'length(taskArns)' --output text)"
+    new="$(task_id)"
+    if [ "$running" != "1" ] || [ -z "$new" ] || [ "$new" = "None" ] || [ "$new" = "$old" ]; then
+      echo "expected one new running task after the restart, found $running; the check did not run (make deploy STEP=brain-check)"; exit 1
+    fi
+    echo "the new task is running; checking its brain"
+    check_on_task || { echo "the new task's brain check failed; read the line's log for \"brain check\""; exit 1; } ;;
   *) echo "unknown step"; exit 2 ;;
 esac

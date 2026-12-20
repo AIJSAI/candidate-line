@@ -290,6 +290,17 @@ def test_a_call_window_reads_ranges_and_lists() -> None:
     assert parse_call_window("09:00-20:00 Sat").days == frozenset({5})
 
 
+def test_brain_check_minutes_is_15_by_default_0_for_off_and_at_most_a_day() -> None:
+    """Spec 10.1 (DR-028): 0 turns the check off, 1 to 1,440 is the interval, anything else stops the process."""
+    assert Settings.from_env({}).brain_check_minutes == 15
+    assert Settings.from_env({"BRAIN_CHECK_MINUTES": ""}).brain_check_minutes == 15
+    for taken in (0, 1, 1440):
+        assert Settings.from_env({"BRAIN_CHECK_MINUTES": str(taken)}).brain_check_minutes == taken
+    for bad in ("-5", "-1", "1441", "soon", "2.5"):
+        with pytest.raises(ValueError, match="BRAIN_CHECK_MINUTES"):
+            Settings.from_env({"BRAIN_CHECK_MINUTES": bad})
+
+
 def test_a_probe_answer_case_never_prints_its_pin() -> None:
     """F8's sibling: the probe's answer case is a dataclass holding the PIN it applied with."""
     from candidate_line.probe.dial import AnswerCase
