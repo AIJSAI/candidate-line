@@ -255,12 +255,13 @@ def _brain_check_minutes(e: Mapping[str, str]) -> int:
     """BRAIN_CHECK_MINUTES: 0 turns the check off, 1 to 1,440 is the interval, and anything else stops the process
     at start (spec 10.1), so a mistyped value never switches the check off without a word."""
     raw = e.get("BRAIN_CHECK_MINUTES") or ""
-    if not raw.strip():
+    text = raw.strip()
+    if not text:
         return DEFAULT_BRAIN_CHECK_MINUTES
-    try:
-        value = int(raw)
-    except ValueError:
-        raise ValueError(f"BRAIN_CHECK_MINUTES must be a whole number, not {raw!r}") from None
+    # Plain ASCII digits only: int() alone also takes "1_0", "+15" and other scripts' digits.
+    if not (text.isascii() and text.isdigit()):
+        raise ValueError(f"BRAIN_CHECK_MINUTES must be a whole number, not {raw!r}")
+    value = int(text)
     if not 0 <= value <= BRAIN_CHECK_MINUTES_LIMIT:
         raise ValueError(f"BRAIN_CHECK_MINUTES must be from 0 to {BRAIN_CHECK_MINUTES_LIMIT}, not {value}")
     return value

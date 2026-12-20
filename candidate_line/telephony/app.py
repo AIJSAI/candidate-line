@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 
 from candidate_line.brain import Brain, ToolSpec, make_brain
-from candidate_line.brain.check import BrainWatch, note_poster
+from candidate_line.brain.check import BrainWatch, watch_from_settings
 from candidate_line.escalation import EscalationQueue, default_queue, is_probe_number
 from candidate_line.hooks import Hooks, default_hooks
 from candidate_line.outbound import OUTBOUND_TOOL_SPECS, PIN_ASK, number_hmac, number_key, outbound_opening
@@ -199,16 +199,9 @@ def default_deps(settings: Settings) -> Deps:
         # The loop runs with dialling off too, because its retention sweep must (fix 16).
         dialler=True,
         # On 2026-12-20 the key was dead and only a caller found out (DR-028). The echo brain has no model to check,
-        # and BRAIN_CHECK_MINUTES=0 turns the check off. The watch builds its own brain the way a call does.
-        brain_watch=(
-            BrainWatch(
-                lambda: make_brain(settings),
-                note_poster(settings.sns_topic_arn),
-                interval_s=settings.brain_check_minutes * 60,
-            )
-            if settings.brain_provider != "echo" and settings.brain_check_minutes
-            else None
-        ),
+        # and BRAIN_CHECK_MINUTES=0 turns the check off. The watch builds its own brain the way a call does, with its
+        # client bounded to the check's 10 seconds.
+        brain_watch=watch_from_settings(settings),
     )
 
 

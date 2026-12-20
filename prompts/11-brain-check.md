@@ -20,8 +20,8 @@ Acceptance criteria:
 - Every check writes one log line starting "brain check" (spec 10.7), at INFO for a pass and ERROR for a failure.
 - The lifespan runs the watch as a task beside the dialler's, cancelled at shutdown the same way, only when `Deps.brain_watch` is set. `default_deps` sets it when the brain is not the echo brain and BRAIN_CHECK_MINUTES is not 0. Startup never waits for a check, and `/health` is unchanged.
 - `Settings.brain_check_minutes` reads BRAIN_CHECK_MINUTES: 15 by default, 0 for off, 1 to 1,440 allowed, anything else refused at start with the other settings' kind of error.
-- `python -m candidate_line.brain.check` runs one check from the settings, prints the log line's words, and exits 0 on a pass and 1 on a failure. `make brain-check` runs it with the keychain's secrets, as `make text` does.
-- `scripts/deploy.sh brain-check` runs that module inside the running task. `scripts/deploy.sh brain-key` checks the keychain holds an ANTHROPIC_API_KEY, runs the check on this Mac with it and stops if it fails, stores it with `store_secret`, forces a new deployment of the service on its current task definition, waits until the service is stable, and runs `brain-check` in the new task. It prints no value and no account id, as the script's other steps do.
+- `python -m candidate_line.brain.check` runs one check from the settings, prints the log line's words, and exits 0 on a pass, 1 on a failure, and 2, with no call, for the echo brain or settings that do not load. `make brain-check` runs it with the keychain's secrets, as `make text` does.
+- `scripts/deploy.sh brain-check` runs that module inside the running task, then reads the alert topic's count of confirmed subscriptions and fails at none. `scripts/deploy.sh brain-key` checks the keychain holds an ANTHROPIC_API_KEY, runs the check on this Mac with it and stops if it fails, stores it with `store_secret`, forces a new deployment of the service on its current task definition, waits until the service is stable, and runs the check in the new task against the Anthropic API. It prints no value and no account id, as the script's other steps do.
 
 Examples of correct, written before the code from spec section 10 (the tests carry each one):
 1. A brain that replies in 400 ms: the result passed, one INFO line "brain check passed anthropic claude-haiku-5-5 400 ms", nothing sent.
@@ -37,7 +37,7 @@ Examples of correct, written before the code from spec section 10 (the tests car
 
 ## Decisions left open, asked of James
 
-1. The check costs under 0.02 USD a month in model calls (spec 10.10). A new recurring cost is his to approve before the image that carries the check is deployed.
+1. The check costs under 0.02 USD a month in model calls on Haiku 5.5, and under 0.18 USD a month on the Bedrock fallback (spec 10.10). A new recurring cost is his to approve before the image that carries the check is deployed.
 2. Whether the line should say the closed-line message while the check fails (spec 10.8). Not built; DR-028 holds the recommendation.
 
 ## Teach-back, after

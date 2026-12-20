@@ -224,7 +224,8 @@ def test_the_sns_poster_publishes_a_note_under_its_own_subject_and_fails_by_code
     ]
     SnsPoster(TOPIC, client=client).publish("a\nb\u00e9" + "x" * 200, "t")
     subject = client.published[-1]["Subject"]
-    assert subject.startswith("a b ") and len(subject) == 100 and all(32 <= ord(c) < 127 for c in subject)
+    # SNS takes a subject "less than 100 characters long" (the SNS Publish API page, read 2026-12-20).
+    assert subject.startswith("a b ") and len(subject) == 99 and all(32 <= ord(c) < 127 for c in subject)
     with pytest.raises(RuntimeError, match="SNS publish failed: AuthorizationError") as refused:
         SnsPoster(TOPIC, client=FakeSns(raises=ClientError())).publish("s", "t")
     assert "000000000000" not in str(refused.value)

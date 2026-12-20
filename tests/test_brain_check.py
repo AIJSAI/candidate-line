@@ -36,7 +36,7 @@ from candidate_line.brain.check import (
     LogNotes,
     check_brain,
 )
-from candidate_line.brain.provider import Reply
+from candidate_line.brain.provider import AnthropicMessagesBrain, BedrockConverseBrain, Reply
 from candidate_line.escalation import SnsPoster
 from candidate_line.hooks import default_hooks
 from candidate_line.persona import RECOVERY_LINE
@@ -195,7 +195,9 @@ def alert_text(error: str, count: int, since: str, advice: str) -> str:
         "\n"
         f"{advice}\n"
         "\n"
-        "This note repeats once a day while the check fails. One note follows when the line answers again."
+        "This note repeats once a day while the check fails. One note follows when the line answers again, unless "
+        "the line restarts first: a restarted line starts its count again and sends no recovery note, so after "
+        '"make deploy STEP=brain-key" its own check is the proof.'
     )
 
 
@@ -481,7 +483,7 @@ def test_the_watch_survives_an_exception_inside_a_check_and_logs_only_its_class(
     assert not any(KEY_SHAPE in m for _, m in lines)
 
 
-def test_a_recovery_the_poster_refused_goes_at_the_next_pass_and_is_dropped_by_a_failure() -> None:
+def test_a_recovery_the_poster_refused_goes_at_the_next_pass_and_is_dropped_only_by_a_new_alert() -> None:
     clock = FakeClock()
     brain = FakeBrain(auth_error(), auth_error(), ok_reply(), ok_reply())
     poster = FakePoster(clock)
@@ -491,13 +493,31 @@ def test_a_recovery_the_poster_refused_goes_at_the_next_pass_and_is_dropped_by_a
     run_checks(watch, clock, [900])  # two passes: the recovery refused, then sent
     assert [s for _, s, _ in poster.sent] == [ALERT_SUBJECT, RECOVERY_SUBJECT]
     assert watch.owed_recovery is None
+    # One failure tells nobody (spec 10.3), so the recovery owed for the alert that was sent stays owed, and the
+    # recheck's pass sends it.
+    again_poster = FakePoster(clock)
     again = watch_over(
-        FakeBrain(auth_error(), auth_error(), ok_reply(), auth_error()), FakePoster(clock), clock
+        FakeBrain(auth_error(), auth_error(), ok_reply(), auth_error(), ok_reply()), again_poster, clock
     )
     run_checks(again, clock, [60])
-    again._poster.fails = 1  # type: ignore[attr-defined]
-    run_checks(again, clock, [900])  # the recovery refused, then a failure: nothing owed any more
-    assert again.owed_recovery is None and again.failures == 1
+    again_poster.fails = 1
+    run_checks(again, clock, [900])  # the recovery refused, then one failure: still owed
+    assert again.owed_recovery is not None and again.failures == 1
+    clock.advance(60)
+    asyncio.run(again.check_once())  # the recheck passes
+    assert [s for _, s, _ in again_poster.sent] == [ALERT_SUBJECT, RECOVERY_SUBJECT]
+    assert "It had failed 2 checks in a row since" in again_poster.sent[1][2]
+    assert again.owed_recovery is None and again.failures == 0
+    # A second failure in a row starts a run that alerts: the owed recovery would say the wrong thing and goes.
+    third_poster = FakePoster(clock)
+    third = watch_over(
+        FakeBrain(auth_error(), auth_error(), ok_reply(), auth_error(), auth_error()), third_poster, clock
+    )
+    run_checks(third, clock, [60])
+    third_poster.fails = 1
+    run_checks(third, clock, [900, 60])  # the recovery refused, then two failures in a row
+    assert third.owed_recovery is None and third.failures == 2
+    assert [s for _, s, _ in third_poster.sent] == [ALERT_SUBJECT, ALERT_SUBJECT]
 
 
 def test_the_log_poster_writes_the_note_on_one_warning_line(caplog: pytest.LogCaptureFixture) -> None:
@@ -508,17 +528,35 @@ def test_the_log_poster_writes_the_note_on_one_warning_line(caplog: pytest.LogCa
     ]
 
 
-def test_with_a_topic_set_the_watch_mails_through_the_sns_poster(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_with_a_topic_set_the_watch_mails_through_the_sns_poster_on_a_bounded_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import boto3
 
     class FakeSns:
         def publish(self, **kwargs: str) -> dict[str, str]:
             return {"MessageId": "m-1"}
 
-    monkeypatch.setattr(boto3, "client", lambda service, region_name=None: FakeSns())
+    built: list[tuple[str, str | None, object]] = []
+
+    def client(service: str, region_name: str | None = None, config: object = None) -> FakeSns:
+        built.append((service, region_name, config))
+        return FakeSns()
+
+    monkeypatch.setattr(boto3, "client", client)
     topic = "arn:aws:sns:us-east-1:000000000000:candidate-line-hand-offs"
     watch = default_deps(Settings.from_env({"SNS_TOPIC_ARN": topic})).brain_watch
     assert watch is not None and isinstance(watch._poster, SnsPoster)
+    # The note's client, in the topic's region, ends a publish inside the watch's wait, so a publish the watch gave
+    # up on is never delivered after it and sent again at the next failed check.
+    [(service, region, config)] = [b for b in built if b[2] is not None]
+    assert (service, region) == ("sns", "us-east-1")
+    connect, read = config.connect_timeout, config.read_timeout  # type: ignore[attr-defined]
+    attempts = config.retries["total_max_attempts"]  # type: ignore[attr-defined]
+    assert (connect, read, attempts) == (5, 8, 2)
+    assert attempts * (connect + read) < check.SEND_TIMEOUT_S
+    with pytest.raises(ValueError, match="SNS_TOPIC_ARN"):
+        check.note_poster("arn:aws:sns")  # a malformed ARN is refused with SnsPoster's own words
 
 
 def test_the_lifespan_runs_the_watch_and_cancels_it_at_shutdown_without_waiting_on_the_brain() -> None:
@@ -544,17 +582,258 @@ def test_the_lifespan_runs_the_watch_and_cancels_it_at_shutdown_without_waiting_
     assert len(brain.calls) == 1
 
 
+def test_the_lifespan_cancels_the_watch_before_it_drains_the_hand_offs() -> None:
+    order: list[str] = []
+    sleeping = threading.Event()
+
+    async def sleep_forever(_: float) -> None:
+        sleeping.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            order.append("cancelled")
+            raise
+
+    class Drain:
+        def drain(self, timeout: float = 5.0) -> None:
+            order.append("drained")
+
+    deps = Deps(
+        transcriber=lambda: None,  # type: ignore[return-value]
+        speaker=lambda: None,  # type: ignore[return-value]
+        brain=lambda: None,  # type: ignore[return-value]
+        hooks=default_hooks,
+        escalations=Drain(),  # type: ignore[arg-type]
+        brain_watch=BrainWatch(lambda: FakeBrain(), FakePoster(), sleep=sleep_forever),
+    )
+    app = create_app(Settings.from_env({"TRACE_STORE_PATH": ":memory:", "BRAIN_PROVIDER": "echo"}), deps)
+    with TestClient(app):
+        assert sleeping.wait(5)  # the first check has run and the watch waits for the next
+    # The lifespan's own cancel, not the event loop's teardown after it, which would come after the drain.
+    assert order == ["cancelled", "drained"]
+
+
+def test_a_poster_that_hangs_is_bounded_and_the_alert_goes_at_the_next_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock, gate = FakeClock(), threading.Event()
+
+    class HangingOnce:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.hang = True
+
+        def publish(self, subject: str, text: str) -> None:
+            if self.hang:
+                self.hang = False
+                gate.wait(30)
+                raise RuntimeError("late")
+            self.sent.append(subject)
+
+    poster = HangingOnce()
+    watch = BrainWatch(lambda: FakeBrain(auth_error()), poster, clock=clock.now, send_timeout_s=0.05)
+    started = time.perf_counter()
+    try:
+        with caplog.at_level(logging.DEBUG, logger="candidate_line"):
+            run_checks(watch, clock, [60, 900])
+    finally:
+        gate.set()
+    assert time.perf_counter() - started < 2
+    assert ("ERROR", "brain check alert not sent: TimeoutError") in brain_lines(caplog)
+    assert poster.sent == [ALERT_SUBJECT]
+
+
+def test_the_checks_brain_is_the_turns_provider_and_model_with_its_wait_bounded_and_no_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import boto3
+
+    # A made-up value, so the real client is built with no key from this shell and no call is made.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    brain = check.make_check_brain(Settings.from_env({"BRAIN_PROVIDER": "anthropic"}))
+    assert isinstance(brain, AnthropicMessagesBrain) and brain.model == "claude-haiku-5-5"
+    assert brain._client.timeout == CHECK_TIMEOUT_S == 10.0 and brain._client.max_retries == 0
+    built: list[tuple[str, str | None, object]] = []
+
+    def client(service: str, region_name: str | None = None, config: object = None) -> object:
+        built.append((service, region_name, config))
+        return object()
+
+    monkeypatch.setattr(boto3, "client", client)
+    bedrock = check.make_check_brain(Settings.from_env({"BRAIN_PROVIDER": "bedrock"}))
+    assert isinstance(bedrock, BedrockConverseBrain)
+    assert bedrock.model == "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    [(service, region, config)] = built
+    assert (service, region) == ("bedrock-runtime", "us-east-1")
+    connect, read = config.connect_timeout, config.read_timeout  # type: ignore[attr-defined]
+    assert (connect, read, config.retries) == (5.0, 10.0, {"total_max_attempts": 1})  # type: ignore[attr-defined]
+    # Either client has given up well before the recheck, so the recheck makes a fresh call.
+    assert connect + read < check.RECHECK_AFTER_S
+    # The watch the lifespan runs builds this brain, and names the settings' brain when it cannot be built.
+    watch = default_deps(Settings.from_env({"BRAIN_PROVIDER": "bedrock"})).brain_watch
+    assert watch is not None and isinstance(watch._make_brain(), BedrockConverseBrain)
+    assert (watch._provider, watch._model) == ("bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0")
+
+
+def test_a_stalled_call_that_ends_before_the_recheck_counts_once_and_the_recheck_asks_again() -> None:
+    clock, gate = FakeClock(), threading.Event()
+    brain, poster = FakeBrain(ok_reply(), gate=gate), FakePoster(clock)
+    watch = BrainWatch(lambda: brain, poster, clock=clock.now, timeout_s=0.05)
+
+    async def go() -> tuple[CheckResult, CheckResult]:
+        first = await watch.check_once()
+        gate.set()  # the bounded client ends the stalled call well inside the minute
+        deadline = time.monotonic() + 5
+        while id(brain) in check._calls_running and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        clock.advance(60)
+        return first, await watch.check_once()
+
+    first, second = asyncio.run(go())
+    assert (first.passed, first.error) == (False, "TimeoutError") and second.passed
+    assert len(brain.calls) == 2 and watch.failures == 0 and poster.sent == []
+
+
+def test_a_brain_that_cannot_be_built_is_named_by_the_settings_brain(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock, poster = FakeClock(), FakePoster(FakeClock())
+
+    def unbuildable() -> FakeBrain:
+        raise ValueError("botocore could not read its configuration")
+
+    model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    watch = BrainWatch(unbuildable, poster, clock=clock.now, provider="bedrock", model=model)
+    with caplog.at_level(logging.DEBUG, logger="candidate_line"):
+        run_checks(watch, clock, [60])
+    assert brain_lines(caplog)[0] == ("ERROR", f"brain check failed bedrock {model} ValueError, 1 in a row")
+    [(_, subject, text)] = poster.sent
+    assert subject == ALERT_SUBJECT and f"The provider is bedrock and the model is {model}." in text
+
+
+@pytest.mark.parametrize("interval", [0, -1, 59.0])
+def test_a_watch_refuses_an_interval_shorter_than_the_recheck(interval: float) -> None:
+    with pytest.raises(ValueError, match="interval_s must be at least 60 seconds"):
+        BrainWatch(lambda: FakeBrain(), FakePoster(), interval_s=interval)
+    assert (
+        BrainWatch(lambda: FakeBrain(), FakePoster(), interval_s=60).interval_s == 60
+    )  # 1 minute, spec 10.1
+
+
+def test_a_bedrock_refusal_carries_its_http_status_and_never_the_anthropic_keys_advice() -> None:
+    from botocore.exceptions import ClientError
+
+    class AccessDeniedException(ClientError):
+        """The class botocore builds for Bedrock's refusal, with its status in the response's metadata."""
+
+    class BedrockBrain(FakeBrain):
+        name = "bedrock"
+        model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+    refused = AccessDeniedException(
+        {
+            "Error": {"Code": "AccessDeniedException", "Message": f"denied near {KEY_SHAPE}"},
+            "ResponseMetadata": {"HTTPStatusCode": 403},
+        },
+        "Converse",
+    )
+    result = asyncio.run(check_brain(BedrockBrain(refused)))
+    assert (result.passed, result.error, result.status) == (False, "AccessDeniedException", 403)
+    text = check.alert_note(result, T0, 2).text
+    assert "The error is AccessDeniedException, HTTP 403." in text and text.count(LOG_ADVICE) == 1
+    assert KEY_ADVICE not in text and KEY_SHAPE not in text
+
+
+@pytest.mark.parametrize(
+    ("provider", "error", "status", "advice"),
+    [
+        (
+            "anthropic",
+            "BadRequestError",
+            400,
+            (
+                "What to do: check the Anthropic account's spend limits in the Claude Console (a reached limit "
+                'answers 400), then run "make brain-check" on the Mac.'
+            ),
+        ),
+        (
+            "anthropic",
+            "APIStatusError",
+            402,
+            (
+                "What to do: check the Anthropic account's billing and payment details in the Claude Console, then "
+                'run "make brain-check" on the Mac.'
+            ),
+        ),
+        (
+            "anthropic",
+            "NotFoundError",
+            404,
+            "What to do: the model id was not found; set a current model id and deploy a new image.",
+        ),
+        ("anthropic", "TypeError", None, KEY_ADVICE),  # the SDK's error when it finds no key at all
+        ("anthropic", "RateLimitError", 429, LOG_ADVICE),
+        ("bedrock", "ValidationException", 400, LOG_ADVICE),
+        ("bedrock", "TypeError", None, LOG_ADVICE),
+    ],
+)
+def test_each_error_with_a_cure_of_its_own_names_it_and_any_other_names_the_log(
+    provider: str, error: str, status: int | None, advice: str
+) -> None:
+    result = CheckResult(False, provider, "m", 12, error, status)
+    assert check.advice_words(result) == advice
+    assert check.alert_note(result, T0, 2).text.count(advice) == 1
+
+
+def test_a_brain_that_raises_a_base_exception_fails_at_once_by_its_class_and_prints_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Halt(BaseException):
+        pass
+
+    class HaltingBrain:
+        name = "anthropic"
+        model = "claude-haiku-5-5"
+
+        def reply(self, system, messages, max_tokens=200, tools=()):  # the Brain protocol's signature
+            raise Halt(f"stopped near {KEY_SHAPE}")
+
+    started = time.perf_counter()
+    result = asyncio.run(check_brain(HaltingBrain(), timeout=5.0))
+    assert (result.passed, result.error, result.status) == (False, "Halt", None)
+    assert time.perf_counter() - started < 2  # settled when it raised, not at the timeout
+    out, err = capsys.readouterr()
+    assert KEY_SHAPE not in out + err and "Traceback" not in err
+
+
 def test_the_module_runs_one_check_prints_its_words_and_exits_by_the_result(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("BRAIN_PROVIDER", "anthropic")
-    monkeypatch.setattr(check, "make_brain", lambda settings: FakeBrain(ok_reply()))
+    monkeypatch.delenv("BRAIN_CHECK_MINUTES", raising=False)
+    # The module builds the check's bounded brain; the stand-in replaces the provider beneath it.
+    monkeypatch.setattr(check, "make_check_brain", lambda settings: FakeBrain(ok_reply()))
     assert check.main() == 0
     assert capsys.readouterr().out.startswith("brain check passed anthropic claude-haiku-5-5 ")
-    monkeypatch.setattr(check, "make_brain", lambda settings: FakeBrain(auth_error(f"bad {KEY_SHAPE}")))
+    monkeypatch.setattr(check, "make_check_brain", lambda settings: FakeBrain(auth_error(f"bad {KEY_SHAPE}")))
     assert check.main() == 1
     out = capsys.readouterr().out
     assert out == "brain check failed anthropic claude-haiku-5-5 AuthenticationError, HTTP 401, 1 in a row\n"
+
+    def unbuildable(settings: Settings) -> FakeBrain:
+        raise anthropic.AnthropicError(f"no client near {KEY_SHAPE}")
+
+    # A brain that cannot be built is named by the settings' provider and model, never "unknown".
+    monkeypatch.setattr(check, "make_check_brain", unbuildable)
+    assert check.main() == 1
+    assert (
+        capsys.readouterr().out
+        == "brain check failed anthropic claude-haiku-5-5 AnthropicError, 1 in a row\n"
+    )
+    # Settings that do not load are no check at all, so brain-key never blames the key for them: 2.
+    monkeypatch.setenv("BRAIN_CHECK_MINUTES", "soon")
+    assert check.main() == 2
+    assert capsys.readouterr().out == "brain check not run: the settings did not load\n"
 
 
 def test_python_dash_m_runs_the_module_once_with_no_runpy_warning() -> None:

@@ -296,7 +296,9 @@ def test_brain_check_minutes_is_15_by_default_0_for_off_and_at_most_a_day() -> N
     assert Settings.from_env({"BRAIN_CHECK_MINUTES": ""}).brain_check_minutes == 15
     for taken in (0, 1, 1440):
         assert Settings.from_env({"BRAIN_CHECK_MINUTES": str(taken)}).brain_check_minutes == taken
-    for bad in ("-5", "-1", "1441", "soon", "2.5"):
+    assert Settings.from_env({"BRAIN_CHECK_MINUTES": " 15 "}).brain_check_minutes == 15
+    # Plain digits only: int() alone would take an underscore, a sign and another script's digits.
+    for bad in ("-5", "-1", "1441", "soon", "2.5", "1_0", "+15", "\uff11\uff15"):
         with pytest.raises(ValueError, match="BRAIN_CHECK_MINUTES"):
             Settings.from_env({"BRAIN_CHECK_MINUTES": bad})
 

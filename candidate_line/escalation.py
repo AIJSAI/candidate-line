@@ -32,7 +32,9 @@ from candidate_line.traces import TraceStore
 log = logging.getLogger("candidate_line.escalation")
 
 SNS_SUBJECT = "Candidate Line hand-off"
-SNS_SUBJECT_MAX = 100  # SNS refuses a longer subject, and it must be one line of printable ASCII
+# SNS: a subject must be "less than 100 characters long", with no line breaks or control characters (the SNS Publish
+# API page, read 2026-12-20), so one line of printable ASCII of at most 99.
+SNS_SUBJECT_MAX = 99
 # The kind of hand-off a screen posts when a recruiter must call (DR-025 section 15). Its email is built from the
 # reason's fixed parts and never from free text, so no answer, heard word or unmet requirement can reach it.
 SCREENING_HAND_OFF = "screening hand-off"
