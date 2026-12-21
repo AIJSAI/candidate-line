@@ -2,7 +2,8 @@
 # Block 2, step by step, with the break-glass admin profile for the stack and the builder profile for reads.
 # Each step prints what it did and stops on the first failure; nothing here prints an account id, a secret, a
 # phone number or a full ARN. Usage: deploy.sh <step>   steps: ecr | push | secrets | stack | url | status |
-# probe-url | cockpit-forward | line-off | line-on | dial-off | dial-on | forget ACME-dddd | apply
+# probe-url | cockpit-forward | line-off | line-on | dial-off | dial-on | forget ACME-dddd | apply | brain-check |
+# brain-key
 set -eu
 ADMIN=candidate-line-admin; BUILD=candidate-line; REGION=us-east-1
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,6 +16,9 @@ OPERATOR_EMAIL="${OPERATOR_EMAIL:-}"
 # deploy that does not say so turns dialling off, which is the safe way round (DR-025 section 19).
 OUTBOUND_ENABLED="${OUTBOUND_ENABLED:-0}"
 mask() { sed -E 's/[0-9]{12}/<account>/g'; }
+# An AWS call whose refusal can name the account or a role: on a failure its words go to stderr masked and the call
+# fails, so the step can say where it stopped; on success its output is printed as it came, for the step to read.
+masked() { masked_out="$("$@" 2>&1)" || { printf '%s\n' "$masked_out" | mask >&2; return 1; }; printf '%s\n' "$masked_out"; }
 registry() { aws sts get-caller-identity --profile "$ADMIN" --query Account --output text | sed 's/$/.dkr.ecr.'"$REGION"'.amazonaws.com/'; }
 sha() { git -C "$REPO" rev-parse --short HEAD; }
 keychain() { security find-generic-password -s candidate-line -a "$1" -w 2>/dev/null; }
@@ -36,6 +40,26 @@ store_secret() {
   fi
   echo "stored candidate-line/$1 (${#value} characters)"
 }
+# One brain check inside the running task, with the task's own key, provider and model (spec 10.9); the first
+# argument, when given, is a prefix such as "BRAIN_PROVIDER=anthropic ". The module prints one line, the check's
+# log words, which carry the class and status of an error and never a value. The remote exit status does not come
+# back through execute-command, so the step reads the words instead, and says whether the check ran at all.
+check_on_task() {
+  # Two running tasks mean a deployment is under way, and task_id would pick either of them.
+  running="$(masked aws ecs list-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service-name candidate-line --desired-status RUNNING --query 'length(taskArns)' --output text)" || running="unknown"
+  [ "$running" = "1" ] || { echo "expected one running task, found $running; run make deploy STEP=status and try again"; return 1; }
+  out="$(on_task "${1:-}python -m candidate_line.brain.check")" || true
+  printf '%s\n' "$out" | mask
+  printf '%s' "$out" | grep -q "brain check passed" && return 0
+  if printf '%s' "$out" | grep -q "brain check failed"; then
+    echo "the brain check failed in the task; read the line's log for \"brain check\""
+  else
+    echo "the check did not run in the task; the lines above say why"
+  fi
+  return 1
+}
+# The image digest a task runs, to compare across the restart; a digest names no account.
+digest() { aws ecs describe-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --tasks "$1" --query 'tasks[0].containers[?name==`line`].imageDigest | [0]' --output text 2>/dev/null || true; }
 case "${1:?step}" in
   ecr)
     # the repository alone first (the stack also declares it; an existing one is adopted by a retain policy only
@@ -149,5 +173,80 @@ except urllib.error.HTTPError as refused:
     print(refused.code, refused.read().decode()[:200])
     sys.exit(1)
 ' "$url" "${FIRST:-Ama}" "${ROLE:-care-aide}" "${ZONE:-America/Chicago}" "$pin" "${CONSENT_VERSION:-consent-2026-11-05}" ;;
+  brain-check)
+    check_on_task || exit 1
+    # The alert's only way out is the hand-off topic's email, and a subscriber removed from it leaves Publish still
+    # succeeding (DR-028), so the step reads the topic's count of confirmed subscriptions. It never prints the ARN.
+    topic="$(masked aws cloudformation describe-stacks --profile "$ADMIN" --region "$REGION" --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='HandOffTopicArn'].OutputValue" --output text)" \
+      || { echo "the stack's hand-off topic could not be read"; exit 1; }
+    subs="$(masked aws sns get-topic-attributes --profile "$ADMIN" --region "$REGION" --topic-arn "$topic" --query 'Attributes.SubscriptionsConfirmed' --output text)" \
+      || { echo "the hand-off topic's subscriptions could not be read"; exit 1; }
+    unset topic
+    printf '%s' "$subs" | grep -Eq '^[1-9][0-9]*$' \
+      || { echo "no one would receive the brain check's alert (confirmed subscriptions: $subs): confirm the operator's subscription to the hand-off topic"; exit 1; }
+    echo "the alert topic has $subs confirmed subscription(s)" ;;
+  brain-key)
+    # A new model key onto the running line, in the order the cure of 2026-12-20 needed (DR-028, spec 10.9): the
+    # key answers on this Mac, it is stored, the service restarts, and the check runs in the new task. A running
+    # task keeps the key it started with, so only a restart puts a new one on the line.
+    # A shell trace would print the key at each line that holds it.
+    case "$-" in *x*) echo "brain-key does not run under a shell trace, which would print the key"; exit 2 ;; esac
+    key="$(keychain ANTHROPIC_API_KEY)" || key=""
+    [ -n "$key" ] || { echo "ANTHROPIC_API_KEY is not in the login keychain (make secret NAME=ANTHROPIC_API_KEY); nothing stored"; exit 2; }
+    # The check on this Mac first, so a dead key never reaches the line. The key goes to it in the environment of a
+    # subshell, set by the export builtin, never as an argument: no process's command line holds it. BRAIN_PROVIDER
+    # is pinned, because the step is about this key whatever brain this shell names. The SDK also reads
+    # ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN and ANTHROPIC_CUSTOM_HEADERS; any of them in this shell would send the
+    # key elsewhere or pass on other credentials, and the task sets none, so they are cleared.
+    status=0
+    ( unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS; export ANTHROPIC_API_KEY="$key"; cd "$ROOT" && BRAIN_PROVIDER=anthropic uv run python -m candidate_line.brain.check ) || status=$?
+    unset key
+    case "$status" in
+      0) ;;
+      1) echo "the keychain's key failed the check on this Mac; nothing stored"; exit 1 ;;
+      *) echo "the check did not run on this Mac (the line above says why); nothing stored"; exit 1 ;;
+    esac
+    # The task as it runs now, read before anything changes: its id, to tell the new task from it, and its image.
+    old="$(masked aws ecs list-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service-name candidate-line --query 'taskArns[0]' --output text)" \
+      || { echo "the service's task could not be read; nothing stored"; exit 1; }
+    old="${old##*/}"
+    before="$(digest "$old")"
+    # store_secret reads the keychain itself and hands the value to the AWS CLI on stdin, never on a command line.
+    store_secret ANTHROPIC_API_KEY
+    # A forced deployment on the service as it stands: update-service names no task definition, so the service keeps
+    # the revision it runs, with the same image tag, and no stack parameter is touched (the dialler's switch stays as
+    # the stack set it). ECS reads the secret's current value when the new task starts, and the tag's current image,
+    # which the step compares with the old task's below. MinimumHealthyPercent is 0, so the old task stops before the
+    # new one starts, and Twilio's fallback answers for that minute or two.
+    echo "restarting the service: any call in progress and any dial being placed ends now"
+    masked aws ecs update-service --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service candidate-line --force-new-deployment --query 'service.serviceName' --output text >/dev/null \
+      || { echo "the key is stored in Secrets Manager, but the service did not restart; run make deploy STEP=brain-key again"; exit 1; }
+    echo "service restarting on its current task definition; waiting until it is stable (up to 10 minutes)"
+    masked aws ecs wait services-stable --profile "$ADMIN" --region "$REGION" --cluster candidate-line --services candidate-line >/dev/null \
+      || { echo "the service did not settle; run make deploy STEP=status, then make deploy STEP=brain-check"; exit 1; }
+    # Stable means one deployment and its one task running, so the only running task is the new one. The step makes
+    # sure it is the only one and not the task that was stopped.
+    running="$(masked aws ecs list-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service-name candidate-line --desired-status RUNNING --query 'length(taskArns)' --output text)" || running="unknown"
+    new="$(masked aws ecs list-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --service-name candidate-line --query 'taskArns[0]' --output text)" || new=""
+    new="${new##*/}"
+    if [ "$running" != "1" ] || [ -z "$new" ] || [ "$new" = "None" ] || [ "$new" = "$old" ]; then
+      echo "expected one new running task after the restart, found $running; the check did not run (make deploy STEP=brain-check)"; exit 1
+    fi
+    after="$(digest "$new")"
+    if [ -n "$before" ] && [ "$after" != "$before" ]; then
+      echo "warning: the new task runs another image than the old one did (its tag was pushed again)"
+    fi
+    # A task can be running before its command channel is: wait for the exec agent, so a refused channel is never
+    # read as a failed check.
+    tries=0
+    until [ "$(aws ecs describe-tasks --profile "$ADMIN" --region "$REGION" --cluster candidate-line --tasks "$new" --query 'tasks[0].containers[?name==`line`].managedAgents[?name==`ExecuteCommandAgent`].lastStatus | [0][0]' --output text 2>/dev/null)" = "RUNNING" ]; do
+      tries=$((tries + 1)); [ "$tries" -le 12 ] || { echo "the new task's command channel did not open in 2 minutes; run make deploy STEP=brain-check"; exit 1; }
+      sleep 10
+    done
+    # The task's own ANTHROPIC_API_KEY, whatever brain the line runs: on a line set to bedrock its own check would
+    # pass without ever using the key.
+    echo "the new task is running; checking its Anthropic key"
+    check_on_task "BRAIN_PROVIDER=anthropic " \
+      || { echo "the key is stored and the service restarted, but the new task's check did not pass; see the lines above"; exit 1; } ;;
   *) echo "unknown step"; exit 2 ;;
 esac

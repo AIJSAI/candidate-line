@@ -50,6 +50,10 @@ MAX_OUTBOUND_CALL_SECONDS_LIMIT = 900
 EARLIEST_CALL = time(8, 0)
 LATEST_CALL = time(21, 0)
 DEFAULT_CONTACTS_PATH = Path(__file__).resolve().parent.parent / "var" / "contacts.json"
+# The line's check of its own brain (spec 10.1, DR-028): every 15 minutes, 0 for off, at most once a day. A value
+# past the day reads as a typo, and a check that waits weeks would see a dead key no sooner than a caller does.
+DEFAULT_BRAIN_CHECK_MINUTES = 15
+BRAIN_CHECK_MINUTES_LIMIT = 1440
 # A US number in E.164 form with a real area code and exchange: the intake schema's form and the allow-list's.
 US_E164 = re.compile(r"^\+1[2-9]\d{2}[2-9]\d{6}$")
 SUNDAY = 6
@@ -163,6 +167,7 @@ class Settings:
     max_outbound_call_seconds: int = DEFAULT_MAX_OUTBOUND_CALL_SECONDS
     intake_signing_key: str | None = field(default=None, repr=False)
     outbound_allowed_numbers: frozenset[str] = field(default_factory=frozenset, repr=False)
+    brain_check_minutes: int = DEFAULT_BRAIN_CHECK_MINUTES
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -219,6 +224,7 @@ class Settings:
             max_call_seconds=_positive_int(e, "MAX_CALL_SECONDS", DEFAULT_MAX_CALL_SECONDS),
             max_calls_per_day=_positive_int(e, "MAX_CALLS_PER_DAY", DEFAULT_MAX_CALLS_PER_DAY),
             **_outbound(e),
+            brain_check_minutes=_brain_check_minutes(e),
         )
 
     def system_prompt(self) -> str:
@@ -242,6 +248,22 @@ def _positive_int(e: Mapping[str, str], name: str, default: int) -> int:
         raise ValueError(f"{name} must be a whole number, not {raw!r}") from None
     if value < 1:
         raise ValueError(f"{name} must be at least 1, not {value}")
+    return value
+
+
+def _brain_check_minutes(e: Mapping[str, str]) -> int:
+    """BRAIN_CHECK_MINUTES: 0 turns the check off, 1 to 1,440 is the interval, and anything else stops the process
+    at start (spec 10.1), so a mistyped value never switches the check off without a word."""
+    raw = e.get("BRAIN_CHECK_MINUTES") or ""
+    text = raw.strip()
+    if not text:
+        return DEFAULT_BRAIN_CHECK_MINUTES
+    # Plain ASCII digits only: int() alone also takes "1_0", "+15" and other scripts' digits.
+    if not (text.isascii() and text.isdigit()):
+        raise ValueError(f"BRAIN_CHECK_MINUTES must be a whole number, not {raw!r}")
+    value = int(text)
+    if not 0 <= value <= BRAIN_CHECK_MINUTES_LIMIT:
+        raise ValueError(f"BRAIN_CHECK_MINUTES must be from 0 to {BRAIN_CHECK_MINUTES_LIMIT}, not {value}")
     return value
 
 
