@@ -35,7 +35,7 @@ from candidate_line.settings import DEFAULT_BRAIN_CHECK_MINUTES, Settings
 
 log = logging.getLogger("candidate_line.brain")
 
-# About 20 input tokens and at most 8 out (spec 10.10). Any reply passes; the words only keep it short.
+# About 30 input tokens (29 measured, DR-028) and at most 8 out (spec 10.10). Any reply passes; the words only keep it short.
 CHECK_SYSTEM = "This is a health check. Reply with the one word ok."
 CHECK_MESSAGES = (Message(role="user", text="Are you there?"),)
 CHECK_MAX_TOKENS = 8

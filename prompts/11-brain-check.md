@@ -37,7 +37,7 @@ Examples of correct, written before the code from spec section 10 (the tests car
 
 ## Decisions left open, asked of James
 
-1. The check costs under 0.02 USD a month in model calls on Haiku 5.5, and under 0.18 USD a month on the Bedrock fallback (spec 10.10). A new recurring cost is his to approve before the image that carries the check is deployed.
+1. The check costs about 0.02 USD a month in model calls on Haiku 5.5 (under 0.015 by the one measured check), and about 0.21 USD a month on the Bedrock fallback (spec 10.10). A new recurring cost is his to approve before the image that carries the check is deployed.
 2. Whether the line should say the closed-line message while the check fails (spec 10.8). Not built; DR-028 holds the recommendation.
 
 ## Teach-back, after
