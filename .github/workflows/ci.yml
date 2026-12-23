@@ -14,33 +14,95 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the secrets gate reads whole histories; a shallow checkout fails it
-      # The secrets gate. Its run text and env are copied whole from shipyard's baseline templates (ci-python v18,
-      # shipyard pull requests 761, 766 and 786), where its tests live: change it there and copy it again, never here.
-      #   Range. A pull request reads the whole history of the checked-out commit (GitHub's merge commit) and no other
-      #   branch, so another branch's hit never fails it. A push to main reads every fetched branch and tag (--all).
-      #   Rules. .gitleaks.toml (none here: the built-in rules) is read from the tip of the default branch, never from
-      #   the pull request's tree. So is .gitleaksignore, with one exception: a line of the checked-out copy counts when
-      #   its commit is already on the default branch. A pull request cannot clear its own secret either way. An inline
-      #   gitleaks:allow marker and a .gitattributes line hide nothing. Never use [extend] path in .gitleaks.toml, only
-      #   useDefault: a path that reaches the checkout would be read from the pull request's tree.
-      #   The checked-out .gitleaks.toml is proved, though it is not the scan's rules. If there is one, it must be a
-      #   regular file that gitleaks loads, alone in the scan's own folder, and with which it still catches a GitHub
-      #   token planted at run time. So a pull request that breaks the file, or leaves it loading no rules, fails its own
-      #   check. A deleted or 0-byte file is not refused: the built-in rules apply. It is one planted token in a file
-      #   whose name has no extension or folder, so a broad allowlist by extension or folder, or another rule switched
-      #   off, passes: a reviewer still reads any change to the file.
-      #   Not proved: that the history is clean under the new file. A rule added to it that matches text already in the
-      #   history, or an allowlist removed or narrowed after its value landed, passes its own pull request and then fails
-      #   every run, the pull request undoing it included. The way out is a .gitleaksignore line for each landed commit it
-      #   prints, which counts at once.
-      #   Clearing a false positive. Read the match first. A real secret is rotated, never allowed.
-      #   A hit whose commit is already on main: add its fingerprint (commit:file:rule:line) to .gitleaksignore. The line
-      #   counts at once, in the pull request that adds it.
-      #   A hit in new work, the first of these that fits:
+      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v19 (shipyard pull
+      # request 801). Change them there and copy them again, never here. The list rows, the other templates and the
+      # scripts/tests/ci_gates they name are shipyard's; no copy of those tests is in this repository.
+      # What is this repository's own:
+      #   - this workflow has no schedule, and there is no .gitleaks.toml: the built-in rules;
+      #   - the repository is public, so a value written into .gitleaks.toml is published;
+      #   - pull requests here usually land by a squash: see what that does to an ignore line under (3);
+      #   - a pull request that edits this file can change the step that judges it: read any diff to this file by hand.
+      # No `shell:` is set, so GitHub runs the step under `bash -e`; no verdict line depends on pipefail.
+      #
+      # The secrets gate (ci-python v19, ci-node v18; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404). Its run
+      # text and env are the same in both templates and in shipyard's .github/workflows/pr-suites.yml
+      # (scripts/tests/ci_gates holds the three equal, byte for byte): copy it whole.
+      #   Range. On a pull_request event, the whole history of the checked-out commit (GitHub's merge commit: the base
+      #   branch's history and the pull request's commits) and no other branch, so another branch's hit never fails a
+      #   pull request. On every other event (each push to main, the weekly schedule, any event not foreseen here) every
+      #   fetched branch (--all), as every run read before the gate narrowed to HEAD, so a branch with no pull request
+      #   is still read while it exists. --log-opts replaces gitleaks' own `--full-history --all --diff-filter=tuxdb`
+      #   (sources/git.go at v8.30.1) whole. The commit is resolved to its id first and `--` ends the revisions: a ref
+      #   or a file named HEAD would make `git log HEAD` warn or fail, which gitleaks logs at ERR, failing every run.
+      #   What git log -p would hide, now printed (each measured with gitleaks 8.30.1 and git 2.54, 2026-12-22): what a
+      #   two-parent merge commit's own resolution added beyond git's automatic merge (--diff-merges=remerge, git 2.36
+      #   or later), a file holding a NUL byte (--text; else "Binary files differ"), a symlink turned regular file
+      #   (--diff-filter=uxdb: gitleaks' tuxdb drops type changes) and a file renamed whole from a path the built-in
+      #   rules skip (--no-renames). GIT_ATTR_SOURCE is git's empty tree and git runs on the git folder, so no
+      #   .gitattributes `-diff` line hides a file. On shipyard's history (511 commits) the patch grew from 29.92 to
+      #   29.98 MB and the scan stayed about 2 s. On job-search (2,577 commits, binaries in history) the new options,
+      #   nearly all of it --text, took the patch from 160 to 394 MB and the scan from 12 to 13 s.
+      #   For a conflicted merge gitleaks names the file with a stray b/ prefix, e.g. b/c.txt: its fingerprint and any
+      #   ^-anchored allowlist path see that name. Where git's own conflict line holds the word "commit" (in the path,
+      #   or in a side's subject it quotes), a hit in that file or in the files after it in that merge prints with no
+      #   commit, so no .gitleaksignore line can clear it, only a reviewed .gitleaks.toml allowlist.
+      #   Merges of three or more parents. git prints no remerge diff for one, so a second read takes those alone, each
+      #   as its diff against its first parent (--min-parents=3 --diff-merges=first-parent), and runs only when one in
+      #   the range changed text. Nothing is left out: what the merge commit holds and its first parent does not is in
+      #   that diff, and the rest is in the first parent's own history, which the two reads cover between them. A hit
+      #   that another parent brought prints again under the merge's id, and clearing it takes a .gitleaksignore line of
+      #   its own, which for a merge in an open pull request must be merged first in its own pull request: a branch that
+      #   merges the default branch and another branch in one commit fails on hits already cleared there that the branch
+      #   did not hold yet, so merge them one at a time.
+      #   Rules. .gitleaks.toml is read from the tip of the repository's default branch on every event (DEFAULT_BRANCH,
+      #   from the event; the step fails when the checkout has no origin/<that branch>), never from the pull request's
+      #   tree or the base branch it names. .gitleaksignore is read there too, and the checked-out commit's own lines
+      #   beside it, each counting only when the commit it names is already on the default branch. More than that would
+      #   let an author clear their own token: a pull request opened against a branch holding an allow-all
+      #   .gitleaks.toml went green, and a retarget keeps that verdict. So a change to .gitleaks.toml, or an ignore line
+      #   for any other commit, takes effect once merged, and an event that checks out unmerged work (merge_group, a
+      #   manual run or a push on another branch) is held to the default branch's rules too. On a push to it and on the
+      #   schedule (which carries the name too: vinny-v2 run 50810957752) those are the checked-out commit's own files.
+      #   On a pull_request the checkout must be GitHub's merge commit (a second parent, the first on origin/<base
+      #   branch>).
+      #   No .gitleaks.toml, or an empty one: the built-in rules. gitleaks runs in a scratch folder over the
+      #   repository's git folder, so it finds no other copy of either file. A path key under [extend] would have it
+      #   read one: a file of the pull request's tree where the path is absolute or climbs out with ../, one in that
+      #   scratch folder where it is a plain name (an empty value names none, and counts as no key). So the key fails
+      #   the step in the default branch's copy (before the scan, and the pull request that takes it out fails too,
+      #   until the repository's ruleset lets it in) and in the checked-out one, as a dotted key, an inline table or an
+      #   escaped name too: gitleaks loads the file and its debug log says what it extends. gitleaks ignores the case of
+      #   names and, of two that differ only in case, can take another one at each load, so a line that starts with
+      #   extend or path spelled with a capital letter fails the step, and the scan's own log is judged as well: rules
+      #   it took from a file fail the run. Such a pair can still pass its own pull request where no line starts with the
+      #   capital-letter name (written with escapes, as a dotted key or in an inline table). [extend] is for useDefault =
+      #   true.
+      #   The checked-out commit's own .gitleaks.toml is not the scan's rules, but it is proved: it must be a regular
+      #   file that gitleaks loads, with no path key under [extend], and with which it still catches a GitHub token
+      #   planted at run time, or the step fails. A pull request that deletes it or empties it (0 bytes) is not refused:
+      #   the built-in rules take over.
+      #   Without the proof a pull request could merge green with a file that then fails every run, the one removing it
+      #   included (it does not parse, a symlink), or that loads no rules (only comments, or an allowlist without
+      #   [extend] useDefault = true). With one of the second kind on the default branch the scan finds nothing,
+      #   whatever is there; it is the proof that fails every run then, but for the pull request that repairs the file,
+      #   which is itself scanned with no rules (the next run reads what it brought). One of the first kind, landed
+      #   another way (a direct push, a green earned against another base), fails that one too, until the repository's
+      #   ruleset lets its removal in.
+      #   Not proved, so a reviewer still reads every change to .gitleaks.toml:
+      #   - that the history is clean under the new file. A rule added to it that matches text already in the history,
+      #     or an allowlist removed or narrowed after its value landed, passes its own pull request (which is scanned
+      #     with the default branch's rules) and then fails every run, the pull request undoing it included. The way out
+      #     is a .gitleaksignore line for each finding it prints in a landed commit (the Fingerprint), which counts at
+      #     once;
+      #   - that it is narrow. The proof is one GitHub token in a file whose name has no extension or folder: a broad
+      #     allowlist by extension or folder passes it, and so does another rule switched off, or a file written to pass
+      #     it.
+      #   A false positive in new work, the first of these that fits:
       #   (1) Rewrite the branch without it: build the value from parts, or make it at run time.
-      #   (2) Allow it in .gitleaks.toml by its rule, file and value, merged first in its own pull request, then re-run
-      #       this job. No commit is named, so it holds for the branch's commit and for the new one a squash or rebase
-      #       merge makes. The value stands there in clear, in a public file that the gate does not read:
+      #   (2) Allow it in .gitleaks.toml by its rule, file and value, merged first in its own pull request, then merge the
+      #       default branch into this pull request's branch: the new run reads the rules merged there. (A re-run of this
+      #       job reads them too, but where a ruleset wants an up-to-date branch its green cannot be merged.) No commit is
+      #       named, so it holds for the branch's commit and for the new one a rebase, or a squash or rebase merge, makes:
       #         [extend]
       #         useDefault = true
       #         [[allowlists]]
@@ -48,29 +110,68 @@ jobs:
       #         condition = "AND"
       #         paths = ['''^tests/fixture\.txt$''']
       #         regexes = ['''^the-exact-value$''']
-      #       The value is a regular expression: put a backslash before each of . + * ? ( ) [ ] { } ^ $ | and \.
-      #   (3) A .gitleaksignore line for the branch's commit, merged first in its own pull request, then re-run this job.
-      #       Only when the pull request will land by a merge commit, which keeps the branch's commits, or by a squash
-      #       after a later commit of the branch removed the value. Pull requests here usually land by a squash. A squash
-      #       of a branch that still holds the value lands it under a new commit that the line does not name. So does any
-      #       rebase merge, even when a later commit removed the value: it copies each commit, the one that added it
-      #       included. The push to main and every pull request after it then fail until a line for the new commit is
-      #       merged.
-      #   Fails on purpose. An ignore line with no commit; a path in the history that is a commit id, starts with one
-      #   and a colon, ends in a backslash or holds a newline (each can blind the scanner or silence a finding); a
-      #   shallow checkout; a pull request checkout that is not GitHub's merge commit.
-      #   What git log -p hides is printed: a merge commit's own resolution (a second read takes merges of three or more
-      #   parents), a file with a NUL byte, a symlink turned regular file, a renamed file.
+      #       Name in targetRules every rule that matches the value: gitleaks prints one, and a second can fire once
+      #       that one is allowed (generic-api-key after github-pat). Keep condition = "AND": the default is OR, which
+      #       allows the whole file, and the value in any file. Where .gitleaks.toml already has an [extend] table, add
+      #       the [[allowlists]] table alone: with a second [extend] the file does not load. A file that still has a
+      #       top-level [allowlist] does not load with [[allowlists]] beside it: rewrite that table as [[allowlists]]
+      #       first.
+      #       First make sure the value is no live credential: this writes it in clear in a file the gate does not read;
+      #       a real one is rotated, never allowed. The value is a regular expression (one that holds a + does not match
+      #       itself): put a backslash before each of . + * ? ( ) [ ] { } ^ $ | and \.
+      #   (3) A .gitleaksignore line for the branch's commit (the Fingerprint gitleaks prints), merged first in its own
+      #       pull request, then merge the default branch into this pull request's branch as in (2), never rebase it: the
+      #       line names the old commit's id. The pull request goes green; what follows depends on how it lands. A merge
+      #       commit keeps the branch's commits, so the line holds. A squash makes one new commit: it holds only where a
+      #       later commit of the branch took the value out. A rebase gives every commit a new id: it never holds. Where
+      #       it does not, the push to the default branch and every pull request after it fail until a line for each
+      #       finding they print is merged.
+      #   A line naming the pull request's own commit never counts in that pull request. A hit already on the default
+      #   branch is cleared by a line naming its commit there: that one counts at once, in the pull request that adds it
+      #   (read from the default branch alone, that pull request would fail on the very hit it clears).
+      #   Every .gitleaksignore line in the checked-out commit starts with its commit (commit:file:rule:line, the
+      #   Fingerprint gitleaks prints): a line without one would silence its file, rule and line at every commit, so it
+      #   fails the step. gitleaks also matches every line as a global file:rule:line, so a path in the history that is
+      #   a commit id, or starts with one and a colon, fails the step, and a line of fewer than four fields is never
+      #   handed to gitleaks. An inline gitleaks:allow marker is no exemption (--ignore-gitleaks-allow).
+      #   A path in the history that ends in a backslash fails the step: gitleaks' diff parser drops that file, and a
+      #   crafted one stopped it from reading any older commit, with exit 0.
+      #   A path in the history that holds a newline fails the step: git's remerge conflict header leaves an
+      #   uninitialised byte after the newline (merge-ort.c, git 2.54), so a crafted name could print a `commit <id>`
+      #   line, gitleaks would report the merge's later files under that commit, and a .gitleaksignore line for a commit
+      #   on the default branch would clear them.
       #   Verdict. gitleaks 8.30.1 logs a git error at ERR and still exits 0 with "no leaks found", so the step fails on
-      #   a non-zero exit, on an ERR or FTL line in its log, and unless that log says one or more commits were scanned.
-      #   Output. Findings are redacted, and they print between GitHub's stop-commands markers, so a file name in the
-      #   history cannot write a workflow command.
-      #   Not read. Paths on gitleaks' built-in allow list (most images, PDF and Office files, some lock files, though
-      #   uv.lock is read), UTF-16 text, compressed archives, file and branch names, commit messages, and a commit that
-      #   no fetched ref reaches.
-      #   Not this step's to hold: on a pull request GitHub runs the workflow file of the merge commit, so a pull request
-      #   that edits this file can change the step. Read any diff to this file by hand.
-      # No `shell:` is set, so GitHub runs this under `bash -e`; no verdict line depends on pipefail.
+      #   a non-zero exit, on an ERR or FTL line in its log (git's own errors are logged there as "ERR [git] ..."; one
+      #   from the remote lookup, an unparseable origin URL, is cured at the remote, never filtered), and unless the log
+      #   says one or more commits were scanned ("N commits scanned.", detect/detect.go). Each read is judged that way,
+      #   and a shallow checkout fails the step too. Not seen: git killed mid-read with no error line. gitleaks logs
+      #   git's exit status in a debug line only, which this step does not judge, so the commits read before it count as
+      #   the whole.
+      #   Output. Findings (redacted) and gitleaks' log name files and commits from the history, so both print between
+      #   GitHub's stop-commands markers with a token made per run: a file name holding a workflow command prints inert.
+      #   The scan's debug lines are not printed: they quote what gitleaks decoded (base64, hex) unredacted.
+      #   The verdict lines after the markers are commands again, and so is the one line that says what failed between
+      #   them (the command's own message prints there, inert).
+      #   Not read, each probed with a planted token (scripts/tests/ci_gates, WhatIsRead):
+      #   - gitleaks' built-in allow-listed paths (config/gitleaks.toml at v8.30.1): the lock files package-lock.json,
+      #     npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, deno.lock, Pipfile.lock, poetry.lock, gradle.lockfile,
+      #     go.mod and go.sum (uv.lock, Cargo.lock and others are read); .bmp, .gif, .jpg, .jpeg, .png, .svg and .tiff
+      #     (.webp, .ico, .avif and .heic are read); .pdf, .doc, .docx, .xls, .xlsx, .bin, .exe, .pdb, .gem and .gltf
+      #     (.pptx and .dll are not on that list); fonts; node_modules and bower_components; under vendor/,
+      #     modules.txt, bundle/, ruby/ and Go's module folders such as vendor/github.com/ (any other vendor folder is
+      #     read); a Python environment's packages (venv/lib/, lib/python3.12/, *.dist-info/); jquery, bootstrap,
+      #     angular, plotly and swagger-ui .js files; gradlew and mvnw; any path holding gitleaks.toml, the
+      #     repository's own included; and a few more there;
+      #   - text in UTF-16 or UTF-32 (printed, but the NUL bytes between its characters keep every rule from matching)
+      #     and the contents of a compressed archive (.zip, .tar.gz, .gz, and the formats that are zips inside, such as
+      #     .pptx, .jar and .whl; an uncompressed one is read);
+      #   - file, branch and tag names, commit and tag messages, author names;
+      #   - a branch created and deleted between two runs of other events with no pull request run of its own, and a
+      #     commit no fetched ref reaches.
+      #   Not this step's to hold: on a pull request GitHub runs the workflow file of the merge commit, so a base branch
+      #   its author controls can carry a changed one, and any check's green stays on the head, so it
+      #   counts after a retarget and for another PR on the same commit.
+      # Proven offline by scripts/tests/ci_gates/run.sh (test_secrets_gate.py).
       - name: "Secrets gate (gitleaks 8.30.1, a pull request's history or every branch, rules from the default branch, fails closed; pinned + checksum-verified, never the action)"
         env:
           GITLEAKS_VERSION: 8.30.1
@@ -101,7 +202,7 @@ jobs:
             entry="$(git ls-tree --full-tree "$1" -- "$2")" || { echo "::error::git ls-tree could not read $2 at $1"; return 1; }
             case "$entry" in
               '') : > "$3" ;;
-              '100644 blob '*|'100755 blob '*) git cat-file blob "$1:$2" > "$3" ;;
+              '100644 blob '*|'100755 blob '*) git cat-file blob "$1:$2" > "$3" || { echo "::error::git cat-file could not read $2 at $1"; return 1; } ;;
               *) echo "::error::$2 at $1 is not a regular file"; return 1 ;;
             esac
           }
@@ -110,6 +211,34 @@ jobs:
           from_tree "$head" .gitleaksignore "$rules/head.ignore" || exit 1
           from_tree "$head" .gitleaks.toml /dev/null || exit 1   # its kind; its bytes are proved below, never the scan's rules
           [ -s "$rules/.gitleaks.toml" ] || printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml"   # none in the repository: the built-in rules
+          no_extend="has a path key under [extend]: gitleaks would take rules from the file it names, which can be one in the pull request's tree. Take the key out: [extend] is for useDefault = true"
+          names="^[[:space:]]*\\[?[[:space:]]*[\"']?(extend|path)[\"']?[[:space:]]*[].=]"   # extend or path where a line of the file starts with it as a name
+          try_rules() {   # gitleaks loads $rules/.gitleaks.toml as the scan does, over a GitHub token planted at run time: its exit in $code, its log in $1; $extends is 1, or $refuse says why the file may not be used
+            plant="$(openssl rand -hex 16)" && body="$(openssl rand -hex 10)" && printf 'see %s%s%s\n' "gh""p_" "$body" QWERTYUIOPASDFGH > "$rules/$plant" || { echo "::error::the token to plant could not be made"; return 1; }
+            code=0
+            (cd "$rules" && "$RUNNER_TEMP/gitleaks" dir --log-level debug --redact --no-banner --no-color --exit-code 77 \
+              --config "$rules/.gitleaks.toml" "$plant") > "$RUNNER_TEMP/gitleaks.log" 2>&1 || code=$?
+            # at debug level gitleaks names what [extend] takes rules from, however the key is written: the built-in rules (that line is dropped) or a file
+            LC_ALL=C sed -E -e "s/$(printf '\033')\[[0-9;]*m//g" -e '/^[^ ]+ DBG extending config with default config$/d' "$RUNNER_TEMP/gitleaks.log" > "$1" || { echo "::error::sed could not read gitleaks' log"; return 1; }
+            extends=0; LC_ALL=C grep -q -E '^[^ ]+ (DBG extending config with |FTL .*(failed to load extended config,|extend\.path and extend\.useDefault being set))' "$1" || extends=$?
+            case "$extends" in 0|1) refuse="$no_extend" ;; *) echo "::error::grep could not read gitleaks' log"; return 1 ;; esac   # 0: it has an [extend] path key; 1: it has none
+            # gitleaks ignores the case of names and, of two that differ only in case, can take another one at each load: that log is one load
+            LC_ALL=C sed -E "/$names/d" "$rules/.gitleaks.toml" > "$1.names" || { echo "::error::sed could not read .gitleaks.toml"; return 1; }
+            odd=0; LC_ALL=C grep -a -q -i -E "$names" "$1.names" || odd=$?
+            case "$odd" in
+              1) ;;
+              0) extends=2; refuse="writes extend or path with a capital letter: gitleaks ignores case and, of two names that differ only in case, can take another one at each load. Write it in lower case" ;;
+              *) echo "::error::grep could not read .gitleaks.toml"; return 1 ;;
+            esac
+          }
+          tok="$(openssl rand -hex 16)"
+          try_rules "$RUNNER_TEMP/gitleaks.main.log" || exit 1
+          [ "$extends" = 1 ] || { echo "::error::the default branch's .gitleaks.toml $refuse"; exit 1; }
+          case "$code" in   # 77: the planted token caught; 0: missed, which fails the checked-out copy below, so the pull request that repairs it can pass
+            0|77) ;;
+            *) echo "::stop-commands::$tok"; cat "$RUNNER_TEMP/gitleaks.main.log" || true; echo "::$tok::"
+              echo "::error::gitleaks exited $code on the default branch's .gitleaks.toml (its log is above): no scan can run with it"; exit 1 ;;
+          esac
           bad=0; lines="$(grep -n -v -E '^[[:space:]]*(#|$)|^[[:space:]]*[0123456789abcdef]{40}([0123456789abcdef]{24})?:' "$rules/head.ignore")" || bad=$?
           case "$bad" in
             1) ;;
@@ -151,7 +280,7 @@ jobs:
             1) reads=history ;;
             *) echo "::error::grep could not read the list of merges of three or more parents"; exit 1 ;;
           esac
-          tok="$(openssl rand -hex 16)"
+          stop() { echo "::$tok::"; echo "::error::$1: its reason is above"; exit 1; }   # between the markers a failed command's message prints inert: this line follows them
           echo "::stop-commands::$tok"
           for part in $reads; do
             case "$part" in
@@ -159,38 +288,46 @@ jobs:
               wide) pick="--min-parents=3 --diff-merges=first-parent" ;;
             esac
             code=0
-            (cd "$rules" && GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$RUNNER_TEMP/gitleaks" git -v --redact --no-banner --no-color --ignore-gitleaks-allow \
+            (cd "$rules" && GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$RUNNER_TEMP/gitleaks" git -v --log-level debug --redact --no-banner --no-color --ignore-gitleaks-allow \
               --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules/.gitleaksignore" \
               --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
-            echo "$code" > "$RUNNER_TEMP/gitleaks.$part.code"
-            sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log"
-            cat "$RUNNER_TEMP/gitleaks.$part.log"
+            echo "$code" > "$RUNNER_TEMP/gitleaks.$part.code" || stop "the scan's exit code could not be kept"
+            sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be read"
+            LC_ALL=C sed '/^[^ ]* DBG /d' "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be printed"   # its debug lines are judged below and never printed: they hold decoded text of the history, unredacted
           done
           # the checked-out .gitleaks.toml is the default branch's once merged: loaded alone, it must still catch a planted token
-          kept="$rules.$(openssl rand -hex 16)"; mv "$rules" "$kept" && mkdir "$rules" || exit 1   # the scan's own folder, emptied: an [extend] path resolves as it will once merged
-          from_tree "$head" .gitleaks.toml "$rules/.gitleaks.toml" || exit 1
+          kept="$rules.$(openssl rand -hex 16)" && mv "$rules" "$kept" && mkdir "$rules" || stop "the folder for the proof of the checked-out .gitleaks.toml could not be made"   # the scan's own folder, emptied
+          from_tree "$head" .gitleaks.toml "$rules/.gitleaks.toml" || stop "the checked-out .gitleaks.toml could not be written out for its proof"
           proved=none
           if [ -s "$rules/.gitleaks.toml" ]; then
-            plant="$(openssl rand -hex 16)"; printf 'see %s%s%s\n' "gh""p_" "$(openssl rand -hex 10)" QWERTYUIOPASDFGH > "$rules/$plant"
-            code=0
-            (cd "$rules" && "$RUNNER_TEMP/gitleaks" dir --redact --no-banner --no-color --exit-code 77 \
-              --config "$rules/.gitleaks.toml" "$plant") > "$RUNNER_TEMP/gitleaks.log" 2>&1 || code=$?
-            sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.rules.log"
+            try_rules "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof of the checked-out .gitleaks.toml could not be judged"
             proved=yes
-            if [ "$code" != 77 ] || grep -q -E '^[^ ]+ (ERR|FTL) ' "$RUNNER_TEMP/gitleaks.rules.log"; then proved=no; cat "$RUNNER_TEMP/gitleaks.rules.log"; fi
+            logged=0; LC_ALL=C grep -q -E '^[^ ]+ (ERR|FTL) ' "$RUNNER_TEMP/gitleaks.rules.log" || logged=$?
+            [ "$logged" -le 1 ] || stop "the proof's log could not be read"
+            if [ "$extends" != 1 ]; then proved=extends; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"
+            elif [ "$code" != 77 ] || [ "$logged" = 0 ]; then proved=no; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"; fi
           fi
-          mv "$rules" "$rules.proof" && mv "$kept" "$rules" || exit 1
+          mv "$rules" "$rules.proof" && mv "$kept" "$rules" || stop "the scan's folder could not be put back after the proof"
           echo "::$tok::"
           said=""
           for part in $reads; do   # each read is judged alone and the first that fails ends the step
-            log="$RUNNER_TEMP/gitleaks.$part.log"; code="$(cat "$RUNNER_TEMP/gitleaks.$part.code")"
+            log="$RUNNER_TEMP/gitleaks.$part.log"; code="$(cat "$RUNNER_TEMP/gitleaks.$part.code")" || { echo "::error::cat could not read the scan's exit code"; exit 1; }
             case "$part" in history) what="commits scanned" ;; wide) what="merges of three or more parents scanned against their first parent" ;; esac
-            commits="$(sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$log")"
+            commits="$(sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
+            # the scan loaded the rules file anew: what it extended is judged too
+            took="$(LC_ALL=C sed -n -E 's/^[^ ]+ DBG extending (.*)$/\1/p' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
+            case "$took" in ''|'config with default config') ;; *) echo "::error::the default branch's .gitleaks.toml $no_extend"; exit 1 ;; esac
             if [ "$code" != 0 ]; then echo "::error::gitleaks exited $code: a finding above, or the scan did not finish"; exit 1; fi
-            if grep -q -E '^[^ ]+ (ERR|FTL) ' "$log"; then echo "::error::gitleaks or git logged an error (above): the scan is not trusted"; exit 1; fi
+            logged=0; LC_ALL=C grep -q -E '^[^ ]+ (ERR|FTL) ' "$log" || logged=$?
+            case "$logged" in
+              1) ;;
+              0) echo "::error::gitleaks or git logged an error (above): the scan is not trusted"; exit 1 ;;
+              *) echo "::error::grep could not read gitleaks' log"; exit 1 ;;
+            esac
             case "$commits" in ''|0|*[!0-9]*) echo "::error::the scan log does not say one or more commits were scanned"; exit 1;; esac
             said="$said${said:+; }$commits $what"
           done
+          if [ "$proved" = extends ]; then echo "::error::the checked-out .gitleaks.toml $refuse"; exit 1; fi
           if [ "$proved" = no ]; then echo "::error::the checked-out .gitleaks.toml does not load, or with it gitleaks misses a planted GitHub token (its log is above): merged, it would fail every run or hide a real one. It needs [extend] useDefault = true and narrow allowlists"; exit 1; fi
           echo "secrets gate: $said, no leaks, no errors"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
