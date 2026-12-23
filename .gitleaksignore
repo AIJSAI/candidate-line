@@ -1,5 +1,7 @@
 # Findings of the CI secrets gate (gitleaks 8.30.1, rule generic-api-key) read on 2026-12-22 and found not to be
 # secrets. One line per finding: commit:file:rule:line. Add a line only after reading the match.
+# A line clears its hit in that one commit. For a commit already on main it counts at once, in the pull request that adds
+# it. For a hit in new work a line here is the last resort: see "Clearing a false positive" in .github/workflows/ci.yml.
 # A request-signing example copied from the vendor's public documentation (its sample token is "12345").
 7020d726e241a8493124c577ff717767f99f7340:docs/refs/2026-11-01-twilio-security-request-validation.txt:generic-api-key:30
 # A model id quoted after an error name in a decision record, twice.
