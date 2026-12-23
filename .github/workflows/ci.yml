@@ -50,10 +50,12 @@ jobs:
       #         regexes = ['''^the-exact-value$''']
       #       The value is a regular expression: put a backslash before each of . + * ? ( ) [ ] { } ^ $ | and \.
       #   (3) A .gitleaksignore line for the branch's commit, merged first in its own pull request, then re-run this job.
-      #       Only when the pull request will land by a merge commit, which keeps the branch's commits, or when a later
-      #       commit of the branch removed the value. Pull requests here usually land by a squash: a squash or rebase
-      #       merge of a branch that still holds the value lands it under a new commit that the line does not name, and
-      #       the push to main and every pull request after it fail until a line for the new commit is merged.
+      #       Only when the pull request will land by a merge commit, which keeps the branch's commits, or by a squash
+      #       after a later commit of the branch removed the value. Pull requests here usually land by a squash. A squash
+      #       of a branch that still holds the value lands it under a new commit that the line does not name. So does any
+      #       rebase merge, even when a later commit removed the value: it copies each commit, the one that added it
+      #       included. The push to main and every pull request after it then fail until a line for the new commit is
+      #       merged.
       #   Fails on purpose. An ignore line with no commit; a path in the history that is a commit id, starts with one
       #   and a colon, ends in a backslash or holds a newline (each can blind the scanner or silence a finding); a
       #   shallow checkout; a pull request checkout that is not GitHub's merge commit.
