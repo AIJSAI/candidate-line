@@ -36,6 +36,8 @@ jobs:
       #   Not read. Paths on gitleaks' built-in allow list (most images, PDF and Office files, some lock files, though
       #   uv.lock is read), UTF-16 text, compressed archives, file and branch names, commit messages, and a commit that
       #   no fetched ref reaches.
+      #   Not this step's to hold: on a pull request GitHub runs the workflow file of the merge commit, so a pull request
+      #   that edits this file can change the step. Read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs this under `bash -e`; no verdict line depends on pipefail.
       - name: "Secrets gate (gitleaks 8.30.1, a pull request's history or every branch, rules from the default branch, fails closed; pinned + checksum-verified, never the action)"
         env:
