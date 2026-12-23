@@ -1,6 +1,7 @@
 # Candidate Line
 
 next id: 2
+closer ran: 2026-12-23T02:24:28Z
 
 ## Active
 
