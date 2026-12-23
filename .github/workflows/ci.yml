@@ -13,22 +13,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the secrets gate scans HEAD's whole history; a shallow checkout fails it
-      # The secrets gate, from shipyard's baseline templates (ci-python v14, shipyard pull request 754). It reads the
-      # full history of the checked-out commit (a pull request's merge commit or the pushed tip) and no other branch.
-      # With no --log-opts, gitleaks 8.30.1 runs `git log -p -U0 --full-history --all --diff-filter=tuxdb`, and --all
-      # reads every branch fetch-depth: 0 fetched, so one hit on one open branch would fail every other pull request.
-      # --log-opts replaces those defaults whole, so they are restated with HEAD in place of --all. It fails closed:
-      # gitleaks 8.30.1 logs a git error at ERR and still exits 0 with "no leaks found" (measured with a bad range in
-      # --log-opts), so the step fails on a non-zero exit, on an ERR or FTL line in gitleaks' log, and unless that log
-      # says one or more commits were scanned. The log is shown in the job log; it holds no finding (findings go to
-      # stdout, redacted). A shallow checkout fails too: it would scan one commit and pass. Out of scope by design: a
-      # branch with no pull request, a commit no fetched ref reaches, and a merge commit's own resolution.
+          fetch-depth: 0 # the secrets gate reads whole histories; a shallow checkout fails it
+      # The secrets gate. Its run text and env are copied whole from shipyard's baseline templates (ci-python v16,
+      # shipyard pull requests 761 and 766), where its tests live: change it there and copy it again, never here.
+      #   Range. A pull request reads the whole history of the checked-out commit (GitHub's merge commit) and no other
+      #   branch, so another branch's hit never fails it. A push to main reads every fetched branch and tag (--all).
+      #   Rules. .gitleaks.toml (none here: the built-in rules) and .gitleaksignore are read from the tip of the default
+      #   branch, never from the pull request's tree, so a pull request cannot clear its own secret. An inline
+      #   gitleaks:allow marker and a .gitattributes line hide nothing.
+      #   Clearing a false positive. Add its fingerprint (commit:file:rule:line) to .gitleaksignore after reading the
+      #   match. For a commit already on main the line counts in the pull request that adds it. For a commit of an open
+      #   pull request the line must be merged first in a pull request of its own; then re-run this job.
+      #   Fails on purpose. An ignore line with no commit; a path in the history that is a commit id, starts with one
+      #   and a colon, ends in a backslash or holds a newline (each can blind the scanner or silence a finding); a
+      #   shallow checkout; a pull request checkout that is not GitHub's merge commit.
+      #   What git log -p hides is printed: a merge commit's own resolution (a second read takes merges of three or more
+      #   parents), a file with a NUL byte, a symlink turned regular file, a renamed file.
+      #   Verdict. gitleaks 8.30.1 logs a git error at ERR and still exits 0 with "no leaks found", so the step fails on
+      #   a non-zero exit, on an ERR or FTL line in its log, and unless that log says one or more commits were scanned.
+      #   Output. Findings are redacted, and they print between GitHub's stop-commands markers, so a file name in the
+      #   history cannot write a workflow command.
+      #   Not read. Paths on gitleaks' built-in allow list (most images, PDF and Office files, some lock files, though
+      #   uv.lock is read), UTF-16 text, compressed archives, file and branch names, commit messages, and a commit that
+      #   no fetched ref reaches.
+      #   Not this step's to hold: on a pull request GitHub runs the workflow file of the merge commit, so a pull request
+      #   that edits this file can change the step. Read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs this under `bash -e`; no verdict line depends on pipefail.
-      - name: "Secrets gate (gitleaks 8.30.1, full history of HEAD, fails closed; pinned + checksum-verified, never the action)"
+      - name: "Secrets gate (gitleaks 8.30.1, a pull request's history or every branch, rules from the default branch, fails closed; pinned + checksum-verified, never the action)"
         env:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           curl -sSfL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 \
             -o "$RUNNER_TEMP/gitleaks.tgz" \
@@ -37,16 +52,99 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
           shallow="$(git rev-parse --is-shallow-repository)" || { echo "::error::git rev-parse failed: the secrets scan needs git and a repository"; exit 1; }
           [ "$shallow" = false ] || { echo "::error::shallow checkout: the secrets scan needs fetch-depth: 0"; exit 1; }
-          code=0
-          "$RUNNER_TEMP/gitleaks" git -v --redact --no-banner --no-color \
-            --log-opts="--full-history --diff-filter=tuxdb HEAD" . 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
-          sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.plain.log"
-          cat "$RUNNER_TEMP/gitleaks.plain.log"
-          commits="$(sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$RUNNER_TEMP/gitleaks.plain.log")"
-          if [ "$code" != 0 ]; then echo "::error::gitleaks exited $code: a finding above, or the scan did not finish"; exit 1; fi
-          if grep -q -E '^[^ ]+ (ERR|FTL) ' "$RUNNER_TEMP/gitleaks.plain.log"; then echo "::error::gitleaks or git logged an error (above): the scan is not trusted"; exit 1; fi
-          case "$commits" in ''|0|*[!0-9]*) echo "::error::the scan log does not say one or more commits were scanned"; exit 1;; esac
-          echo "secrets gate: $commits commits scanned, no leaks, no errors"
+          head="$(git rev-parse --verify --end-of-options 'HEAD^{commit}')" || { echo "::error::git rev-parse failed: the secrets scan needs a checked-out commit"; exit 1; }
+          gitdir="$(git rev-parse --absolute-git-dir)" || { echo "::error::git rev-parse failed: the secrets scan needs the repository's git folder"; exit 1; }
+          range=--all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            range="$head"
+            if ! onto="$(git rev-parse --verify --end-of-options "$head^1^{commit}")" \
+              || ! git rev-parse -q --verify --end-of-options "$head^2^{commit}" > /dev/null \
+              || ! git merge-base --is-ancestor "$onto" "refs/remotes/origin/$GITHUB_BASE_REF"; then
+              echo "::error::the checkout is not GitHub's merge commit onto origin/$GITHUB_BASE_REF: its history is not the pull request's"; exit 1
+            fi
+          fi
+          main="$(git show-ref --verify --hash "refs/remotes/origin/$DEFAULT_BRANCH")" || { echo "::error::the checkout has no origin/$DEFAULT_BRANCH, the default branch: its rules cannot be read"; exit 1; }
+          rules="$RUNNER_TEMP/gitleaks-rules"; mkdir -p "$rules"
+          from_tree() {   # $1 commit, $2 file at its root, $3 written with its bytes (empty when the commit has none)
+            entry="$(git ls-tree --full-tree "$1" -- "$2")" || { echo "::error::git ls-tree could not read $2 at $1"; return 1; }
+            case "$entry" in
+              '') : > "$3" ;;
+              '100644 blob '*|'100755 blob '*) git cat-file blob "$1:$2" > "$3" ;;
+              *) echo "::error::$2 at $1 is not a regular file"; return 1 ;;
+            esac
+          }
+          from_tree "$main" .gitleaks.toml "$rules/.gitleaks.toml" || exit 1
+          from_tree "$main" .gitleaksignore "$rules/main.ignore" || exit 1
+          from_tree "$head" .gitleaksignore "$rules/head.ignore" || exit 1
+          [ -s "$rules/.gitleaks.toml" ] || printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml"   # none in the repository: the built-in rules
+          bad=0; lines="$(grep -n -v -E '^[[:space:]]*(#|$)|^[[:space:]]*[0123456789abcdef]{40}([0123456789abcdef]{24})?:' "$rules/head.ignore")" || bad=$?
+          case "$bad" in
+            1) ;;
+            0) echo "::error::.gitleaksignore line ${lines%%:*} names no commit, so it would silence its file, rule and line at every commit: write it as commit:file:rule:line"; exit 1 ;;
+            *) echo "::error::grep could not read .gitleaksignore"; exit 1 ;;
+          esac
+          # every path of every commit: a merge, of any number of parents, lists what differs from its first parent, whose own history lists the rest
+          git log --format= --name-only -z --no-renames --full-history --diff-merges=first-parent "$range" -- > "$rules/paths" \
+            || { echo "::error::git log could not list the history's paths"; exit 1; }
+          no_path() {   # $1 a shape no path in the history may have, $2 what such a path does
+            hit=0; LC_ALL=C grep -z -q -E "$1" "$rules/paths" || hit=$?
+            case "$hit" in
+              1) ;;
+              0) echo "::error::a path in the history $2: rewrite the branch without it"; return 1 ;;
+              *) echo "::error::grep could not read the history's paths"; return 1 ;;
+            esac
+          }
+          # gitleaks matches every .gitleaksignore line as a global file:rule:line too
+          no_path '^[0123456789abcdef]{40}([0123456789abcdef]{24})?(:|$)' "is a commit id, or starts with one and a colon, so a .gitleaksignore line could name it as file:rule:line and silence it at every commit" || exit 1
+          LC_ALL=C tr -dc '\n' < "$rules/paths" > "$rules/newlines" || { echo "::error::tr could not read the history's paths"; exit 1; }
+          [ ! -s "$rules/newlines" ] || { echo "::error::a path in the history holds a newline: git can print what follows it as a line of its own in a merge conflict's header, where gitleaks may read another commit's id: rewrite the branch without it"; exit 1; }
+          no_path '\\$' "ends in a backslash: gitleaks' diff parser drops such a file, and what the file holds can stop it from reading any older commit" || exit 1
+          : > "$rules/.gitleaksignore"
+          for src in main head; do   # every line of the default branch's copy; a line of the checkout's only when its commit is on the default branch
+            while IFS= read -r line || [ -n "$line" ]; do
+              c="${line#"${line%%[![:space:]]*}"}"; c="${c%%:*}"
+              rest="${line#*:}"; case "$rest" in *:*:*) ;; *) continue ;; esac   # under four fields: a global fingerprint
+              case "${#c}:$c" in 40:*[!0123456789abcdef]*|64:*[!0123456789abcdef]*) continue ;; 40:*|64:*) ;; *) continue ;; esac
+              [ "$src" = main ] || git merge-base --is-ancestor "$c" "$main" 2> /dev/null || continue
+              printf '%s\n' "$line" >> "$rules/.gitleaksignore"
+            done < "$rules/$src.ignore"
+          done
+          # git prints no remerge diff for a merge of three or more parents: a second read takes those, when one in the range changed text
+          git log --format= --numstat --text --no-renames --full-history --diff-filter=uxdb --min-parents=3 --diff-merges=first-parent "$range" -- > "$rules/wide" \
+            || { echo "::error::git log could not list the merges of three or more parents"; exit 1; }
+          text=0; LC_ALL=C grep -q -v -E '^(0[[:space:]]0[[:space:]]|$)' "$rules/wide" || text=$?   # a file with lines added or removed
+          case "$text" in
+            0) reads="history wide" ;;
+            1) reads=history ;;
+            *) echo "::error::grep could not read the list of merges of three or more parents"; exit 1 ;;
+          esac
+          tok="$(openssl rand -hex 16)"
+          echo "::stop-commands::$tok"
+          for part in $reads; do
+            case "$part" in
+              history) pick=--diff-merges=remerge ;;
+              wide) pick="--min-parents=3 --diff-merges=first-parent" ;;
+            esac
+            code=0
+            (cd "$rules" && GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$RUNNER_TEMP/gitleaks" git -v --redact --no-banner --no-color --ignore-gitleaks-allow \
+              --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules/.gitleaksignore" \
+              --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
+            echo "$code" > "$RUNNER_TEMP/gitleaks.$part.code"
+            sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log"
+            cat "$RUNNER_TEMP/gitleaks.$part.log"
+          done
+          echo "::$tok::"
+          said=""
+          for part in $reads; do   # each read is judged alone and the first that fails ends the step
+            log="$RUNNER_TEMP/gitleaks.$part.log"; code="$(cat "$RUNNER_TEMP/gitleaks.$part.code")"
+            case "$part" in history) what="commits scanned" ;; wide) what="merges of three or more parents scanned against their first parent" ;; esac
+            commits="$(sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$log")"
+            if [ "$code" != 0 ]; then echo "::error::gitleaks exited $code: a finding above, or the scan did not finish"; exit 1; fi
+            if grep -q -E '^[^ ]+ (ERR|FTL) ' "$log"; then echo "::error::gitleaks or git logged an error (above): the scan is not trusted"; exit 1; fi
+            case "$commits" in ''|0|*[!0-9]*) echo "::error::the scan log does not say one or more commits were scanned"; exit 1;; esac
+            said="$said${said:+; }$commits $what"
+          done
+          echo "secrets gate: $said, no leaks, no errors"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
