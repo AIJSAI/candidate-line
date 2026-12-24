@@ -1,6 +1,7 @@
 # Findings of the CI secrets gate (gitleaks 8.30.1, rule generic-api-key) read on 2026-12-22 and found not to be
 # secrets. One line for each finding gitleaks prints in a landed commit, not one for each commit: its Fingerprint,
-# commit:file:rule:line. Add a line only after reading the match.
+# commit:file:rule:line. Add a line only after reading the match in the commit the finding names: the gate's log does
+# not print it (what the log can still print is under "Output." in .github/workflows/ci.yml).
 # A line clears its hit in that one commit. For a commit already on main it counts at once, in the pull request that adds
 # it. A line for a pull request's own commit never counts there. For a hit in new work a line here is the last resort:
 # see "A false positive in new work" in .github/workflows/ci.yml.

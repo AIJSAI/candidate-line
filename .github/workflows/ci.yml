@@ -15,8 +15,8 @@ jobs:
         with:
           fetch-depth: 0 # the secrets gate reads whole histories; a shallow checkout fails it
           persist-credentials: false # nothing after checkout needs git auth
-      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v19 (shipyard pull
-      # request 801). Change them there and copy them again, never here. The list rows, the other templates and the
+      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v20 (shipyard pull
+      # request 816). Change them there and copy them again, never here. The list rows, the other templates and the
       # scripts/tests/ci_gates they name are shipyard's; no copy of those tests is in this repository.
       # What is this repository's own:
       #   - this workflow has no schedule, and there is no .gitleaks.toml: the built-in rules;
@@ -25,9 +25,9 @@ jobs:
       #   - a pull request that edits this file can change the step that judges it: read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs the step under `bash -e`; no verdict line depends on pipefail.
       #
-      # The secrets gate (ci-python v19, ci-node v18; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404). Its run
-      # text and env are the same in both templates and in shipyard's .github/workflows/pr-suites.yml
-      # (scripts/tests/ci_gates holds the three equal, byte for byte): copy it whole.
+      # The secrets gate (ci-python v20, ci-node v19; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404, L-414,
+      # L-420, L-421). Its run text and env are the same in both templates and in shipyard's
+      # .github/workflows/pr-suites.yml (scripts/tests/ci_gates holds the three equal, byte for byte): copy it whole.
       #   Range. On a pull_request event, the whole history of the checked-out commit (GitHub's merge commit: the base
       #   branch's history and the pull request's commits) and no other branch, so another branch's hit never fails a
       #   pull request. On every other event (each push to main, the weekly schedule, any event not foreseen here) every
@@ -148,11 +148,21 @@ jobs:
       #   and a shallow checkout fails the step too. Not seen: git killed mid-read with no error line. gitleaks logs
       #   git's exit status in a debug line only, which this step does not judge, so the commits read before it count as
       #   the whole.
-      #   Output. Findings (redacted) and gitleaks' log name files and commits from the history, so both print between
-      #   GitHub's stop-commands markers with a token made per run: a file name holding a workflow command prints inert.
-      #   The scan's debug lines are not printed: they quote what gitleaks decoded (base64, hex) unredacted.
-      #   The verdict lines after the markers are commands again, and so is the one line that says what failed between
-      #   them (the command's own message prints there, inert).
+      #   Output. Findings and gitleaks' log name files and commits from the history, so both print between GitHub's
+      #   stop-commands markers with a token made per run: a file name holding a workflow command prints inert. The
+      #   verdict lines after the markers are commands again, and so is the one line that says what failed between them
+      #   (the command's own message prints there, inert).
+      #   A finding prints its rule, file, line, commit, author, date and fingerprint, never its Finding line: --redact
+      #   takes only the rule's own secret out of it, and what else its match holds (a number before `key =`, another
+      #   token, the earlier lines of a curl command) printed in clear. Nor its Required lines (a rule with
+      #   [[rules.required]]), whose secrets --redact leaves in clear. The scan's debug lines are not printed either:
+      #   they quote what gitleaks decoded (base64, hex) unredacted. Still printed: a value that is part of a file's
+      #   path (the File, Fingerprint and Link lines) or of a commit author's name or address; what follows a line that
+      #   is exactly the redacted Secret line once the match is redacted; what gitleaks quotes from a .gitleaks.toml
+      #   that does not load, has an [extend] path (the checkout's copy) or misses the planted token (a pattern, a key,
+      #   a value, a rule id, the path), and a disabledRules id it does not know or a minVersion above its own, on a
+      #   passing scan too; a .gitleaksignore line of more than four fields, whole, on a passing scan too; and an
+      #   origin URL gitleaks cannot parse, whole, with any password in it.
       #   Not read, each probed with a planted token (scripts/tests/ci_gates, WhatIsRead):
       #   - gitleaks' built-in allow-listed paths (config/gitleaks.toml at v8.30.1): the lock files package-lock.json,
       #     npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, deno.lock, Pipfile.lock, poetry.lock, gradle.lockfile,
@@ -198,11 +208,11 @@ jobs:
             fi
           fi
           main="$(git show-ref --verify --hash "refs/remotes/origin/$DEFAULT_BRANCH")" || { echo "::error::the checkout has no origin/$DEFAULT_BRANCH, the default branch: its rules cannot be read"; exit 1; }
-          rules="$RUNNER_TEMP/gitleaks-rules"; mkdir -p "$rules"
+          rules="$RUNNER_TEMP/gitleaks-rules"; mkdir -p "$rules" || { echo "::error::the folder for the scan's rules could not be made"; exit 1; }
           from_tree() {   # $1 commit, $2 file at its root, $3 written with its bytes (empty when the commit has none)
             entry="$(git ls-tree --full-tree "$1" -- "$2")" || { echo "::error::git ls-tree could not read $2 at $1"; return 1; }
             case "$entry" in
-              '') : > "$3" ;;
+              '') : > "$3" || { echo "::error::$2 could not be written out"; return 1; } ;;
               '100644 blob '*|'100755 blob '*) git cat-file blob "$1:$2" > "$3" || { echo "::error::git cat-file could not read $2 at $1"; return 1; } ;;
               *) echo "::error::$2 at $1 is not a regular file"; return 1 ;;
             esac
@@ -211,7 +221,7 @@ jobs:
           from_tree "$main" .gitleaksignore "$rules/main.ignore" || exit 1
           from_tree "$head" .gitleaksignore "$rules/head.ignore" || exit 1
           from_tree "$head" .gitleaks.toml /dev/null || exit 1   # its kind; its bytes are proved below, never the scan's rules
-          [ -s "$rules/.gitleaks.toml" ] || printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml"   # none in the repository: the built-in rules
+          [ -s "$rules/.gitleaks.toml" ] || printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml" || { echo "::error::the built-in rules' file could not be written"; exit 1; }   # none in the repository: the built-in rules
           no_extend="has a path key under [extend]: gitleaks would take rules from the file it names, which can be one in the pull request's tree. Take the key out: [extend] is for useDefault = true"
           names="^[[:space:]]*\\[?[[:space:]]*[\"']?(extend|path)[\"']?[[:space:]]*[].=]"   # extend or path where a line of the file starts with it as a name
           try_rules() {   # gitleaks loads $rules/.gitleaks.toml as the scan does, over a GitHub token planted at run time: its exit in $code, its log in $1; $extends is 1, or $refuse says why the file may not be used
@@ -232,12 +242,12 @@ jobs:
               *) echo "::error::grep could not read .gitleaks.toml"; return 1 ;;
             esac
           }
-          tok="$(openssl rand -hex 16)"
+          tok="$(openssl rand -hex 16)" || { echo "::error::the token for the stop-commands markers could not be made"; exit 1; }
           try_rules "$RUNNER_TEMP/gitleaks.main.log" || exit 1
           [ "$extends" = 1 ] || { echo "::error::the default branch's .gitleaks.toml $refuse"; exit 1; }
           case "$code" in   # 77: the planted token caught; 0: missed, which fails the checked-out copy below, so the pull request that repairs it can pass
             0|77) ;;
-            *) echo "::stop-commands::$tok"; cat "$RUNNER_TEMP/gitleaks.main.log" || true; echo "::$tok::"
+            *) echo "::stop-commands::$tok"; cat "$RUNNER_TEMP/gitleaks.main.log" || true; printf '\n::%s::\n' "$tok"   # on a line of its own, whatever printed before it: here and below
               echo "::error::gitleaks exited $code on the default branch's .gitleaks.toml (its log is above): no scan can run with it"; exit 1 ;;
           esac
           bad=0; lines="$(grep -n -v -E '^[[:space:]]*(#|$)|^[[:space:]]*[0123456789abcdef]{40}([0123456789abcdef]{24})?:' "$rules/head.ignore")" || bad=$?
@@ -262,14 +272,14 @@ jobs:
           LC_ALL=C tr -dc '\n' < "$rules/paths" > "$rules/newlines" || { echo "::error::tr could not read the history's paths"; exit 1; }
           [ ! -s "$rules/newlines" ] || { echo "::error::a path in the history holds a newline: git can print what follows it as a line of its own in a merge conflict's header, where gitleaks may read another commit's id: rewrite the branch without it"; exit 1; }
           no_path '\\$' "ends in a backslash: gitleaks' diff parser drops such a file, and what the file holds can stop it from reading any older commit" || exit 1
-          : > "$rules/.gitleaksignore"
+          : > "$rules/.gitleaksignore" || { echo "::error::the list of ignore lines could not be written"; exit 1; }
           for src in main head; do   # every line of the default branch's copy; a line of the checkout's only when its commit is on the default branch
             while IFS= read -r line || [ -n "$line" ]; do
               c="${line#"${line%%[![:space:]]*}"}"; c="${c%%:*}"
               rest="${line#*:}"; case "$rest" in *:*:*) ;; *) continue ;; esac   # under four fields: a global fingerprint
               case "${#c}:$c" in 40:*[!0123456789abcdef]*|64:*[!0123456789abcdef]*) continue ;; 40:*|64:*) ;; *) continue ;; esac
               [ "$src" = main ] || git merge-base --is-ancestor "$c" "$main" 2> /dev/null || continue
-              printf '%s\n' "$line" >> "$rules/.gitleaksignore"
+              printf '%s\n' "$line" >> "$rules/.gitleaksignore" || { echo "::error::the list of ignore lines could not be written"; exit 1; }
             done < "$rules/$src.ignore"
           done
           # git prints no remerge diff for a merge of three or more parents: a second read takes those, when one in the range changed text
@@ -281,7 +291,7 @@ jobs:
             1) reads=history ;;
             *) echo "::error::grep could not read the list of merges of three or more parents"; exit 1 ;;
           esac
-          stop() { echo "::$tok::"; echo "::error::$1: its reason is above"; exit 1; }   # between the markers a failed command's message prints inert: this line follows them
+          stop() { printf '\n::%s::\n' "$tok"; echo "::error::$1: its reason is above"; exit 1; }   # between the markers a failed command's message prints inert: this line follows them
           echo "::stop-commands::$tok"
           for part in $reads; do
             case "$part" in
@@ -291,9 +301,11 @@ jobs:
             code=0
             (cd "$rules" && GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$RUNNER_TEMP/gitleaks" git -v --log-level debug --redact --no-banner --no-color --ignore-gitleaks-allow \
               --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules/.gitleaksignore" \
-              --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
+              --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") > "$RUNNER_TEMP/gitleaks.found" 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
             echo "$code" > "$RUNNER_TEMP/gitleaks.$part.code" || stop "the scan's exit code could not be kept"
-            sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be read"
+            # Finding: holds the whole match with only its own rule's secret redacted, Required: the secrets of a rule made of several, in clear: neither prints. The cut ends at the exact redacted line: a match over several lines can hold another that starts with Secret:
+            LC_ALL=C sed -E '/^(Finding|Required): /,/^Secret:      REDACTED$/{/^Secret:      REDACTED$/!d;}' "$RUNNER_TEMP/gitleaks.found" || stop "the scan's findings could not be printed"
+            LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be read"
             LC_ALL=C sed '/^[^ ]* DBG /d' "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be printed"   # its debug lines are judged below and never printed: they hold decoded text of the history, unredacted
           done
           # the checked-out .gitleaks.toml is the default branch's once merged: loaded alone, it must still catch a planted token
@@ -309,16 +321,16 @@ jobs:
             elif [ "$code" != 77 ] || [ "$logged" = 0 ]; then proved=no; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"; fi
           fi
           mv "$rules" "$rules.proof" && mv "$kept" "$rules" || stop "the scan's folder could not be put back after the proof"
-          echo "::$tok::"
+          printf '\n::%s::\n' "$tok"
           said=""
           for part in $reads; do   # each read is judged alone and the first that fails ends the step
             log="$RUNNER_TEMP/gitleaks.$part.log"; code="$(cat "$RUNNER_TEMP/gitleaks.$part.code")" || { echo "::error::cat could not read the scan's exit code"; exit 1; }
             case "$part" in history) what="commits scanned" ;; wide) what="merges of three or more parents scanned against their first parent" ;; esac
-            commits="$(sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
+            commits="$(LC_ALL=C sed -n -E 's/^[^ ]+ INF ([0-9]+) commits scanned\.$/\1/p' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
             # the scan loaded the rules file anew: what it extended is judged too
             took="$(LC_ALL=C sed -n -E 's/^[^ ]+ DBG extending (.*)$/\1/p' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
             case "$took" in ''|'config with default config') ;; *) echo "::error::the default branch's .gitleaks.toml $no_extend"; exit 1 ;; esac
-            if [ "$code" != 0 ]; then echo "::error::gitleaks exited $code: a finding above, or the scan did not finish"; exit 1; fi
+            if [ "$code" != 0 ]; then echo "::error::gitleaks exited $code: a finding above, or, when none is printed, the scan did not finish or its findings could not be kept (a full disk)"; exit 1; fi
             logged=0; LC_ALL=C grep -q -E '^[^ ]+ (ERR|FTL) ' "$log" || logged=$?
             case "$logged" in
               1) ;;
