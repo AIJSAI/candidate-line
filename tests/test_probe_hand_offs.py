@@ -240,6 +240,8 @@ class _Line:
             ws.send_json(
                 {"event": "start", "streamSid": "MZ1", "start": {"callSid": sid, "customParameters": params}}
             )
+            # Hang up only once the hand-off is stored: leaving first can cancel the route before its session runs.
+            wait_for(lambda: self.store.escalations(sid))
 
     def call_in(self, sid: str, caller: str) -> None:
         answer = self.post(
