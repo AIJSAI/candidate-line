@@ -15,18 +15,20 @@ jobs:
         with:
           fetch-depth: 0 # the secrets gate reads whole histories; a shallow checkout fails it
           persist-credentials: false # nothing after checkout needs git auth
-      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v20 (shipyard pull
-      # request 816). Change them there and copy them again, never here. The list rows, the other templates and the
+      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v21 (shipyard pull
+      # request 847). Change them there and copy them again, never here. The list rows, the other templates and the
       # scripts/tests/ci_gates they name are shipyard's; no copy of those tests is in this repository.
       # What is this repository's own:
       #   - this workflow has no schedule, and there is no .gitleaks.toml: the built-in rules;
+      #   - `ubuntu-latest` was ubuntu-26.04 on 2026-12-24 (run 51524026703), whose image lists Python 3.14.4: the step's
+      #     TOML reader is its tomllib;
       #   - the repository is public, so a value written into .gitleaks.toml is published;
       #   - pull requests here usually land by a squash: see what that does to an ignore line under (3);
       #   - a pull request that edits this file can change the step that judges it: read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs the step under `bash -e`; no verdict line depends on pipefail.
       #
-      # The secrets gate (ci-python v20, ci-node v19; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404, L-414,
-      # L-420, L-421). Its run text and env are the same in both templates and in shipyard's
+      # The secrets gate (ci-python v21, ci-node v20; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404,
+      # L-414, L-420, L-421, L-430, L-439, L-441). Its run text and env are the same in both templates and in shipyard's
       # .github/workflows/pr-suites.yml (scripts/tests/ci_gates holds the three equal, byte for byte): copy it whole.
       #   Range. On a pull_request event, the whole history of the checked-out commit (GitHub's merge commit: the base
       #   branch's history and the pull request's commits) and no other branch, so another branch's hit never fails a
@@ -72,23 +74,32 @@ jobs:
       #   scratch folder where it is a plain name (an empty value names none, and counts as no key). So the key fails
       #   the step in the default branch's copy (before the scan, and the pull request that takes it out fails too,
       #   until the repository's ruleset lets it in) and in the checked-out one, as a dotted key, an inline table or an
-      #   escaped name too: gitleaks loads the file and its debug log says what it extends. gitleaks ignores the case of
-      #   names and, of two that differ only in case, can take another one at each load, so a line that starts with
-      #   extend or path spelled with a capital letter fails the step, and the scan's own log is judged as well: rules
-      #   it took from a file fail the run. Such a pair can still pass its own pull request where no line starts with the
-      #   capital-letter name (written with escapes, as a dotted key or in an inline table). [extend] is for useDefault =
+      #   escaped name too: gitleaks loads the file and its debug log says what it extends. [extend] is for useDefault =
       #   true.
+      #   A file gitleaks can load two ways fails the step too, in both copies and the same way (before the scan in the
+      #   default branch's, its removal included). gitleaks takes two names of one table for one when they differ only
+      #   in case (escapes decoded; a long s for an s, a kelvin sign for a k and a capital I with a dot for an i too),
+      #   splits a quoted name at each dot in it, so "allowlists.paths" stands for a table, and drops an empty name at
+      #   the top level, so ["".allowlists] stands for one too: of two that meet it takes one by chance at each load.
+      #   The proof could then load the rules and the scan none, and no log of one load shows it, so a TOML reader
+      #   reads every table's names: /usr/bin/python3's tomllib (3.11 or later; the runners' ubuntu-24.04 has 3.12.3)
+      #   or pip's copy of tomli (the Mac's 3.9). With neither the step fails, and so does a file gitleaks loads and
+      #   that reader does not. The error line gives the table and the names, never a value. Tables of one name in an
+      #   array, such as [[allowlists]] and [[rules]], are separate tables.
+      #   Each load is judged as well, not the file alone: rules the scan took from a file ([extend] path, from its own
+      #   log) fail the run, and so does a scan whose own report (SARIF) does not name the same rules, one or more, as
+      #   the load that caught the planted token.
       #   The checked-out commit's own .gitleaks.toml is not the scan's rules, but it is proved: it must be a regular
       #   file that gitleaks loads, with no path key under [extend], and with which it still catches a GitHub token
       #   planted at run time, or the step fails. A pull request that deletes it or empties it (0 bytes) is not refused:
       #   the built-in rules take over.
       #   Without the proof a pull request could merge green with a file that then fails every run, the one removing it
       #   included (it does not parse, a symlink), or that loads no rules (only comments, or an allowlist without
-      #   [extend] useDefault = true). With one of the second kind on the default branch the scan finds nothing,
-      #   whatever is there; it is the proof that fails every run then, but for the pull request that repairs the file,
-      #   which is itself scanned with no rules (the next run reads what it brought). One of the first kind, landed
-      #   another way (a direct push, a green earned against another base), fails that one too, until the repository's
-      #   ruleset lets its removal in.
+      #   [extend] useDefault = true). One of the second kind on the default branch catches nothing, so the built-in
+      #   rules scan in its place, and the proof fails every run but the pull request that repairs or removes the file.
+      #   What that file had let land shows then: a hit in a landed commit takes a .gitleaksignore line, which counts at
+      #   once. One of the first kind, landed another way (a direct push, a green earned against another base), fails
+      #   that pull request too, until the repository's ruleset lets its removal in.
       #   Not proved, so a reviewer still reads every change to .gitleaks.toml:
       #   - that the history is clean under the new file. A rule added to it that matches text already in the history,
       #     or an allowlist removed or narrowed after its value landed, passes its own pull request (which is scanned
@@ -144,25 +155,30 @@ jobs:
       #   Verdict. gitleaks 8.30.1 logs a git error at ERR and still exits 0 with "no leaks found", so the step fails on
       #   a non-zero exit, on an ERR or FTL line in its log (git's own errors are logged there as "ERR [git] ..."; one
       #   from the remote lookup, an unparseable origin URL, is cured at the remote, never filtered), and unless the log
-      #   says one or more commits were scanned ("N commits scanned.", detect/detect.go). Each read is judged that way,
-      #   and a shallow checkout fails the step too. Not seen: git killed mid-read with no error line. gitleaks logs
-      #   git's exit status in a debug line only, which this step does not judge, so the commits read before it count as
-      #   the whole.
+      #   says one or more commits were scanned ("N commits scanned.", detect/detect.go). A git that ends early with no
+      #   message of its own, killed say, is one debug line there ("command aborted", or "blobReader.Close() returned an
+      #   error": the two sources/git.go writes), with exit 0 and the commits read before it counted: that fails the
+      #   step too. Each read is judged that way, and a shallow checkout fails the step too.
+      #   The step reads gitleaks' printed layout (the lines of a finding, the log's records, the report's rules), which
+      #   is no promised interface: raising GITLEAKS_VERSION fails scripts/tests/ci_gates (TheLayoutTheStepReads) until
+      #   that layout is proved again.
       #   Output. Findings and gitleaks' log name files and commits from the history, so both print between GitHub's
       #   stop-commands markers with a token made per run: a file name holding a workflow command prints inert. The
       #   verdict lines after the markers are commands again, and so is the one line that says what failed between them
-      #   (the command's own message prints there, inert).
+      #   (the command's own message prints there, inert), with gitleaks' exit code for each read that ran. The log
+      #   prints first, so a findings file that cannot be read hides neither.
       #   A finding prints its rule, file, line, commit, author, date and fingerprint, never its Finding line: --redact
       #   takes only the rule's own secret out of it, and what else its match holds (a number before `key =`, another
       #   token, the earlier lines of a curl command) printed in clear. Nor its Required lines (a rule with
       #   [[rules.required]]), whose secrets --redact leaves in clear. The scan's debug lines are not printed either:
-      #   they quote what gitleaks decoded (base64, hex) unredacted. Still printed: a value that is part of a file's
-      #   path (the File, Fingerprint and Link lines) or of a commit author's name or address; what follows a line that
-      #   is exactly the redacted Secret line once the match is redacted; what gitleaks quotes from a .gitleaks.toml
-      #   that does not load, has an [extend] path (the checkout's copy) or misses the planted token (a pattern, a key,
-      #   a value, a rule id, the path), and a disabledRules id it does not know or a minVersion above its own, on a
-      #   passing scan too; a .gitleaksignore line of more than four fields, whole, on a passing scan too; and an
-      #   origin URL gitleaks cannot parse, whole, with any password in it.
+      #   they quote what gitleaks decoded (base64, hex) unredacted; nor is its report, which is read for the rules'
+      #   names alone. A file refused for its names prints them and their table, and no log. Still printed: a value that
+      #   is part of a file's path (the File, Fingerprint and Link lines) or of a commit author's name or address; what
+      #   follows a line that is exactly the redacted Secret line once the match is redacted; what gitleaks quotes from
+      #   a .gitleaks.toml that does not load, has an [extend] path (the checkout's copy) or misses the planted token (a
+      #   pattern, a key, a value, a rule id, the path), and a disabledRules id it does not know or a minVersion above
+      #   its own, on a passing scan too; a .gitleaksignore line of more than four fields, whole, on a passing scan too;
+      #   and an origin URL gitleaks cannot parse, whole, with any password in it.
       #   Not read, each probed with a planted token (scripts/tests/ci_gates, WhatIsRead):
       #   - gitleaks' built-in allow-listed paths (config/gitleaks.toml at v8.30.1): the lock files package-lock.json,
       #     npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, deno.lock, Pipfile.lock, poetry.lock, gradle.lockfile,
@@ -221,34 +237,76 @@ jobs:
           from_tree "$main" .gitleaksignore "$rules/main.ignore" || exit 1
           from_tree "$head" .gitleaksignore "$rules/head.ignore" || exit 1
           from_tree "$head" .gitleaks.toml /dev/null || exit 1   # its kind; its bytes are proved below, never the scan's rules
-          [ -s "$rules/.gitleaks.toml" ] || printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml" || { echo "::error::the built-in rules' file could not be written"; exit 1; }   # none in the repository: the built-in rules
+          built_in() { printf '[extend]\nuseDefault = true\n' > "$rules/.gitleaks.toml" || { echo "::error::the built-in rules' file could not be written"; return 1; }; }
+          [ -s "$rules/.gitleaks.toml" ] || built_in || exit 1   # none in the repository: the built-in rules
           no_extend="has a path key under [extend]: gitleaks would take rules from the file it names, which can be one in the pull request's tree. Take the key out: [extend] is for useDefault = true"
-          names="^[[:space:]]*\\[?[[:space:]]*[\"']?(extend|path)[\"']?[[:space:]]*[].=]"   # extend or path where a line of the file starts with it as a name
-          try_rules() {   # gitleaks loads $rules/.gitleaks.toml as the scan does, over a GitHub token planted at run time: its exit in $code, its log in $1; $extends is 1, or $refuse says why the file may not be used
+          names() {   # why the names in the .gitleaks.toml $1 let gitleaks load it two ways, or nothing; exit 3: it is no TOML
+            /usr/bin/python3 -I -B - "$1" <<'PY'
+          import json, sys
+          try:
+              import tomllib
+          except ImportError:  # before Python 3.11, the Mac's: pip's copy of the same reader
+              from pip._vendor import tomli as tomllib
+          try:
+              with open(sys.argv[1], "rb") as file:
+                  todo = [("", tomllib.loads(file.read().decode("utf-8")))]
+          except (ValueError, RecursionError):
+              sys.exit(3)
+          def shown(name):  # on one line, a letter outside ASCII as its escape
+              return json.dumps(name).replace("%", "%25")
+          for where, value in todo:  # grows: every table and every list, the file's own names first
+              if isinstance(value, list):
+                  todo += [(f"{where}[{n}]", item) for n, item in enumerate(value, 1) if isinstance(item, (dict, list))]
+                  continue
+              seen = {}
+              for name, item in value.items():
+                  table = f"the table {where}" if where else "the file's top level"
+                  folded = name.replace("\u0130", "i").casefold()  # casefold, and Go's lower case of a capital I with a dot
+                  if folded in seen:
+                      print(f"spells one name two ways in {table}, {shown(seen[folded])} and {shown(name)}: gitleaks ignores case and can take another one at each load. Keep one")
+                      sys.exit()
+                  if not name:
+                      print(f"has an empty name in {table}: gitleaks can drop it, and what it holds can then take another table's place at some loads. Take it out")
+                      sys.exit()
+                  if "." in name:
+                      print(f"has a name with a dot inside its quotes in {table}, {shown(name)}: gitleaks can split it there, and it then stands for a table and can take another one's place at some loads. Write it without the dot, or as a table")
+                      sys.exit()
+                  seen[folded] = name
+                  if isinstance(item, (dict, list)):
+                      todo.append((f"{where}.{shown(name)}" if where else shown(name), item))
+          PY
+          }
+          rules_in() { LC_ALL=C sed -n 's/^ *"id": //p' "$1"; }   # the ids of the rules a gitleaks run loaded, from its own SARIF report $1, where only a rule has a line that starts so
+          try_rules() {   # gitleaks loads $rules/.gitleaks.toml as the scan does, over a GitHub token planted at run time: its exit in $code, its log in $1, the rules it loaded in $loaded; $extends is 1, or $refuse says why the file may not be used
             plant="$(openssl rand -hex 16)" && body="$(openssl rand -hex 10)" && printf 'see %s%s%s\n' "gh""p_" "$body" QWERTYUIOPASDFGH > "$rules/$plant" || { echo "::error::the token to plant could not be made"; return 1; }
             code=0
             (cd "$rules" && "$RUNNER_TEMP/gitleaks" dir --log-level debug --redact --no-banner --no-color --exit-code 77 \
-              --config "$rules/.gitleaks.toml" "$plant") > "$RUNNER_TEMP/gitleaks.log" 2>&1 || code=$?
+              --report-format sarif --report-path "$1.sarif" --config "$rules/.gitleaks.toml" "$plant") > "$RUNNER_TEMP/gitleaks.log" 2>&1 || code=$?
             # at debug level gitleaks names what [extend] takes rules from, however the key is written: the built-in rules (that line is dropped) or a file
             LC_ALL=C sed -E -e "s/$(printf '\033')\[[0-9;]*m//g" -e '/^[^ ]+ DBG extending config with default config$/d' "$RUNNER_TEMP/gitleaks.log" > "$1" || { echo "::error::sed could not read gitleaks' log"; return 1; }
             extends=0; LC_ALL=C grep -q -E '^[^ ]+ (DBG extending config with |FTL .*(failed to load extended config,|extend\.path and extend\.useDefault being set))' "$1" || extends=$?
             case "$extends" in 0|1) refuse="$no_extend" ;; *) echo "::error::grep could not read gitleaks' log"; return 1 ;; esac   # 0: it has an [extend] path key; 1: it has none
-            # gitleaks ignores the case of names and, of two that differ only in case, can take another one at each load: that log is one load
-            LC_ALL=C sed -E "/$names/d" "$rules/.gitleaks.toml" > "$1.names" || { echo "::error::sed could not read .gitleaks.toml"; return 1; }
-            odd=0; LC_ALL=C grep -a -q -i -E "$names" "$1.names" || odd=$?
+            # that log is one load: of two names it holds equal gitleaks can take another one at the next, so a TOML reader reads the names too
+            odd=0; two="$(names "$rules/.gitleaks.toml")" || odd=$?
             case "$odd" in
-              1) ;;
-              0) extends=2; refuse="writes extend or path with a capital letter: gitleaks ignores case and, of two names that differ only in case, can take another one at each load. Write it in lower case" ;;
-              *) echo "::error::grep could not read .gitleaks.toml"; return 1 ;;
+              0) ;;
+              3) case "$code" in 0|77) two="is not TOML to Python's reader, though gitleaks loads it, so its names cannot be checked: write it as TOML 1.0" ;; esac ;;   # any other exit: gitleaks cannot load it either, and its log says why
+              *) echo "::error::python could not read the names in .gitleaks.toml: /usr/bin/python3 needs tomllib (3.11 or later) or pip's copy of tomli"; return 1 ;;
             esac
+            [ -z "$two" ] || { extends=2; refuse="$two"; }
+            loaded=""; case "$code" in 0|77) loaded="$(rules_in "$1.sarif")" || { echo "::error::gitleaks' own list of the rules it loaded could not be read"; return 1; } ;; esac
           }
           tok="$(openssl rand -hex 16)" || { echo "::error::the token for the stop-commands markers could not be made"; exit 1; }
           try_rules "$RUNNER_TEMP/gitleaks.main.log" || exit 1
           [ "$extends" = 1 ] || { echo "::error::the default branch's .gitleaks.toml $refuse"; exit 1; }
-          case "$code" in   # 77: the planted token caught; 0: missed, which fails the checked-out copy below, so the pull request that repairs it can pass
-            0|77) ;;
+          whose="the default branch's .gitleaks.toml"
+          if [ "$code" = 0 ]; then   # it loads and misses the planted token: the built-in rules scan in its place, and the checked-out copy fails below unless the pull request repairs it
+            whose="the built-in rules"; built_in && try_rules "$RUNNER_TEMP/gitleaks.main.log" || exit 1
+          fi
+          case "$code" in   # 77: the planted token caught, by the rules the scan reads with
+            77) scan_rules="$loaded" ;;
             *) echo "::stop-commands::$tok"; cat "$RUNNER_TEMP/gitleaks.main.log" || true; printf '\n::%s::\n' "$tok"   # on a line of its own, whatever printed before it: here and below
-              echo "::error::gitleaks exited $code on the default branch's .gitleaks.toml (its log is above): no scan can run with it"; exit 1 ;;
+              echo "::error::gitleaks exited $code on $whose (its log is above): no scan can run with it"; exit 1 ;;
           esac
           bad=0; lines="$(grep -n -v -E '^[[:space:]]*(#|$)|^[[:space:]]*[0123456789abcdef]{40}([0123456789abcdef]{24})?:' "$rules/head.ignore")" || bad=$?
           case "$bad" in
@@ -291,22 +349,24 @@ jobs:
             1) reads=history ;;
             *) echo "::error::grep could not read the list of merges of three or more parents"; exit 1 ;;
           esac
-          stop() { printf '\n::%s::\n' "$tok"; echo "::error::$1: its reason is above"; exit 1; }   # between the markers a failed command's message prints inert: this line follows them
+          ran=""; stop() { printf '\n::%s::\n' "$tok"; echo "::error::$1: its reason is above${ran:+ (gitleaks exited $ran)}"; exit 1; }   # between the markers a failed command's message prints inert: this line follows them, with the exit code of each read that ran
           echo "::stop-commands::$tok"
           for part in $reads; do
             case "$part" in
               history) pick=--diff-merges=remerge ;;
               wide) pick="--min-parents=3 --diff-merges=first-parent" ;;
             esac
+            : > "$RUNNER_TEMP/gitleaks.log" && : > "$RUNNER_TEMP/gitleaks.found" || stop "the files for the scan's log and findings could not be opened, so the scan did not run"
             code=0
             (cd "$rules" && GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$RUNNER_TEMP/gitleaks" git -v --log-level debug --redact --no-banner --no-color --ignore-gitleaks-allow \
-              --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules/.gitleaksignore" \
-              --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") > "$RUNNER_TEMP/gitleaks.found" 2> "$RUNNER_TEMP/gitleaks.log" || code=$?
+              --report-format sarif --report-path "$RUNNER_TEMP/gitleaks.$part.sarif" --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules/.gitleaksignore" \
+              --log-opts="--full-history --diff-filter=uxdb $pick --text --no-renames $range --" "$gitdir") 2> "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.found" || code=$?
+            ran="$ran${ran:+, then }$code"
             echo "$code" > "$RUNNER_TEMP/gitleaks.$part.code" || stop "the scan's exit code could not be kept"
-            # Finding: holds the whole match with only its own rule's secret redacted, Required: the secrets of a rule made of several, in clear: neither prints. The cut ends at the exact redacted line: a match over several lines can hold another that starts with Secret:
-            LC_ALL=C sed -E '/^(Finding|Required): /,/^Secret:      REDACTED$/{/^Secret:      REDACTED$/!d;}' "$RUNNER_TEMP/gitleaks.found" || stop "the scan's findings could not be printed"
             LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$RUNNER_TEMP/gitleaks.log" > "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be read"
             LC_ALL=C sed '/^[^ ]* DBG /d' "$RUNNER_TEMP/gitleaks.$part.log" || stop "the scan's log could not be printed"   # its debug lines are judged below and never printed: they hold decoded text of the history, unredacted
+            # Finding: holds the whole match with only its own rule's secret redacted, Required: the secrets of a rule made of several, in clear: neither prints. The cut ends at the exact redacted line: a match over several lines can hold another that starts with Secret:
+            LC_ALL=C sed -E '/^(Finding|Required): /,/^Secret:      REDACTED$/{/^Secret:      REDACTED$/!d;}' "$RUNNER_TEMP/gitleaks.found" || stop "the scan's findings could not be printed"
           done
           # the checked-out .gitleaks.toml is the default branch's once merged: loaded alone, it must still catch a planted token
           kept="$rules.$(openssl rand -hex 16)" && mv "$rules" "$kept" && mkdir "$rules" || stop "the folder for the proof of the checked-out .gitleaks.toml could not be made"   # the scan's own folder, emptied
@@ -317,7 +377,8 @@ jobs:
             proved=yes
             logged=0; LC_ALL=C grep -q -E '^[^ ]+ (ERR|FTL) ' "$RUNNER_TEMP/gitleaks.rules.log" || logged=$?
             [ "$logged" -le 1 ] || stop "the proof's log could not be read"
-            if [ "$extends" != 1 ]; then proved=extends; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"
+            if [ "$extends" = 2 ]; then proved=extends   # its names: the error line says which, and the log is one load of several
+            elif [ "$extends" != 1 ]; then proved=extends; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"
             elif [ "$code" != 77 ] || [ "$logged" = 0 ]; then proved=no; cat "$RUNNER_TEMP/gitleaks.rules.log" || stop "the proof's log could not be printed"; fi
           fi
           mv "$rules" "$rules.proof" && mv "$kept" "$rules" || stop "the scan's folder could not be put back after the proof"
@@ -337,7 +398,13 @@ jobs:
               0) echo "::error::gitleaks or git logged an error (above): the scan is not trusted"; exit 1 ;;
               *) echo "::error::grep could not read gitleaks' log"; exit 1 ;;
             esac
+            # a git that ends early, killed say, is one debug line, with exit 0 and the commits read before it counted
+            early="$(LC_ALL=C sed -n -E '/^[^ ]+ DBG (command aborted|blobReader\.Close\(\) returned an error)( |$)/{s/^[^ ]+ DBG //;s/ cmd=.*//;p;q;}' "$log")" || { echo "::error::sed could not read gitleaks' log"; exit 1; }
+            [ -z "$early" ] || { echo "::error::git ended before the scan had read all of its output ($early): older commits may be unread"; exit 1; }
             case "$commits" in ''|0|*[!0-9]*) echo "::error::the scan log does not say one or more commits were scanned"; exit 1;; esac
+            # the scan's own report names the rules it loaded: the ones the planted token was caught with before it, never none
+            loaded="$(rules_in "$RUNNER_TEMP/gitleaks.$part.sarif")" || { echo "::error::the scan's own list of the rules it loaded could not be read"; exit 1; }
+            [ -n "$loaded" ] && [ "$loaded" = "$scan_rules" ] || { echo "::error::the scan loaded no rules, or not the ones the planted token was caught with: its clean result says nothing"; exit 1; }
             said="$said${said:+; }$commits $what"
           done
           if [ "$proved" = extends ]; then echo "::error::the checked-out .gitleaks.toml $refuse"; exit 1; fi
