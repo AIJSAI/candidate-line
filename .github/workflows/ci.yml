@@ -23,6 +23,8 @@ jobs:
       #   - `ubuntu-latest` was ubuntu-26.04 on 2026-12-24 (run 51524026703), whose image lists Python 3.14.4: the step's
       #     TOML reader is its tomllib;
       #   - the repository is public, so a value written into .gitleaks.toml is published;
+      #   - no ruleset or required check holds main (read 2026-12-25 UTC): a red run here is a warning, and whoever merges
+      #     reads it;
       #   - pull requests here usually land by a squash: see what that does to an ignore line under (3);
       #   - a pull request that edits this file can change the step that judges it: read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs the step under `bash -e`; no verdict line depends on pipefail.
