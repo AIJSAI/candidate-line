@@ -15,10 +15,10 @@ jobs:
         with:
           fetch-depth: 0 # the secrets gate reads whole histories; a shallow checkout fails it
           persist-credentials: false # nothing after checkout needs git auth
-      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v25, whose secrets
-      # step last changed in v24 (shipyard pull request 901). Change them there and copy them again, never here. The list
-      # rows, the other templates, docs/pr-suites.md and the scripts/tests/ci_gates they name are shipyard's; no copy of
-      # those tests is in this repository, and it has no semgrep step and no local copy of this check.
+      # Copied whole from shipyard's baseline: the comment and the step below are those of ci-python v26 (shipyard pull
+      # request 910). Change them there and copy them again, never here. The list rows, the other templates,
+      # docs/pr-suites.md and the scripts/tests/ci_gates they name are shipyard's; no copy of those tests is in this
+      # repository, and it has no semgrep step and no local copy of this check.
       # What is this repository's own:
       #   - this workflow has no schedule, and there is no .gitleaks.toml: the built-in rules;
       #   - `ubuntu-latest` was ubuntu-26.04 on 2026-12-24 (run 51524026703), whose image lists Python 3.14.4: the step's
@@ -30,8 +30,8 @@ jobs:
       #   - a pull request that edits this file can change the step that judges it: read any diff to this file by hand.
       # No `shell:` is set, so GitHub runs the step under `bash -e`; no verdict line depends on pipefail.
       #
-      # The secrets gate (ci-python v24, ci-node v23; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404,
-      # L-414, L-420, L-421, L-430, L-439, L-441, L-461, L-502, L-522, L-523, L-527, L-530). Its run text and env are the same in
+      # The secrets gate (ci-python v26, ci-node v25; shipyard list rows L-261, L-262, L-336, L-371, L-398, L-404,
+      # L-414, L-420, L-421, L-430, L-439, L-441, L-461, L-502, L-522, L-523, L-527, L-530, L-548). Its run text and env are the same in
       # both templates and in shipyard's
       # .github/workflows/pr-suites.yml (scripts/tests/ci_gates holds the three equal, byte for byte): copy it whole.
       #   Range. On a pull_request event, the whole history of the checked-out commit (GitHub's merge commit: the base
@@ -46,9 +46,9 @@ jobs:
       #   or later), a file holding a NUL byte (--text; else "Binary files differ"), a symlink turned regular file
       #   (--diff-filter=uxdb: gitleaks' tuxdb drops type changes) and a file renamed whole from a path no rule opens
       #   (--no-renames). GIT_ATTR_SOURCE is git's empty tree and git runs on the git folder, so no
-      #   .gitattributes `-diff` line hides a file. On shipyard's history (511 commits) the patch grew from 29.92 to
-      #   29.98 MB and the scan stayed about 2 s. On job-search (2,577 commits, binaries in history) the new options,
-      #   nearly all of it --text, took the patch from 160 to 394 MB and the scan from 12 to 13 s.
+      #   .gitattributes `-diff` line hides a file. On one repository of 511 commits the patch grew from 29.92 to
+      #   29.98 MB and the scan stayed about 2 s. On another, of 2,577 commits with binaries in its history, the new
+      #   options, nearly all of it --text, took the patch from 160 to 394 MB and the scan from 12 to 13 s.
       #   What the clone's own git state would hide, out of reach too (each measured with a planted token, 2026-12-25,
       #   L-502): a refs/replace entry, which shows git another commit or file in the place of one (GIT_NO_REPLACE_OBJECTS);
       #   a graft file, which cuts a commit from its parents, where advice.graftFileDeprecated is false (with git's default
@@ -86,7 +86,7 @@ jobs:
       #   .gitleaks.toml went green, and a retarget keeps that verdict. So a change to .gitleaks.toml, or an ignore line
       #   for any other commit, takes effect once merged, and an event that checks out unmerged work (merge_group, a
       #   manual run or a push on another branch) is held to the default branch's rules too. On a push to it and on the
-      #   schedule (which carries the name too: vinny-v2 run 50810957752) those are the checked-out commit's own files.
+      #   schedule (which carries the name too, read in a scheduled run) those are the checked-out commit's own files.
       #   On a pull_request the checkout must be GitHub's merge commit (a second parent, the first on origin/<base
       #   branch>).
       #   Every path is opened (L-527). gitleaks' built-in rules hold a list of 25 path patterns no rule opens: lock files,
@@ -95,14 +95,17 @@ jobs:
       #   step writes them out of the scanner's own file without the list (their text is known by its length and sha256:
       #   raising GITLEAKS_VERSION fails here until both are the new text's), and has the scan's copy of .gitleaks.toml
       #   extend that file and name the rules the list still holds for (targetRules): those that judge a value by the word
-      #   beside it (102, generic-api-key and sourcegraph-access-token among them: over 28 MB of lock files, PDFs, pictures
-      #   and scripts from public projects they took 204 checksums and names for secrets, and the other rules nothing; the
-      #   second takes any 40 hex digits near the word sourcegraph, so every sha1 of a yarn.lock that names a package of
-      #   that name), the one that judges a file by its name (.p12), and the rules of the repository's own, written while it
-      #   held (one judged a picture's bytes).
+      #   beside it (102, generic-api-key among them: over 28 MB of lock files, PDFs, pictures and scripts from public
+      #   projects they took 204 checksums and names for secrets, and the other rules nothing; one of them, a code-search
+      #   vendor's, takes any 40 hex digits of a text that holds the vendor's name, so every sha1 of a yarn.lock that names a
+      #   package of theirs), the one that judges a file by its name (.p12), and the rules of the repository's own, written
+      #   while it held (one judged a picture's bytes).
+      #   That vendor's name stands nowhere in this file: the step builds the rule's id from two parts. A workflow file holds
+      #   commit ids, and a commit that adds one whole (a repository's first copy, a rename) is read as one text, so with the
+      #   name in it the step failed on its own words (L-548).
       #   Its folders of installed packages hold for private-key, jwt and square-access-token too, which packages' documents
-      #   and bundles set off. A clean history costs what those files hold: shipyard's 7 s and vinny's 2 s are as they were, and
-      #   portfolio's, 206 MB and mostly pictures, went from 2 s to 15 s (2026-12-25).
+      #   and bundles set off. A clean history costs what those files hold: two repositories' 7 s and 2 s are as they were, and
+      #   that of one of 206 MB, mostly pictures, went from 2 s to 15 s (2026-12-25).
       #   No .gitleaks.toml, or an empty one: the built-in rules. gitleaks runs in a scratch folder over the
       #   repository's git folder, so it finds no other copy of either file. A path key under [extend] would have it
       #   read one: a file of the pull request's tree where the path is absolute or climbs out with ../, one in that
@@ -204,7 +207,8 @@ jobs:
       #   (the command's own message prints there, inert), with gitleaks' exit code for each read that ran. An exit of
       #   126 or more is gitleaks not started (126, 127), given an option it does not know (126), or killed, before the scan
       #   or in the middle of it (128 and the signal's number): the line says so, for a try of the rules and for the scan
-      #   alike (L-522, L-523), lays nothing on a .gitleaks.toml and points at no finding. The log prints first, so a findings
+      #   alike (L-522, L-523), lays nothing on a .gitleaks.toml and points at no finding. A scan killed in the
+      #   middle can have printed a finding above that line first: that finding is real. The log prints first, so a findings
       #   file that cannot be read hides neither.
       #   A finding prints its rule, file, line, commit, author, date and fingerprint, never its Finding line: --redact
       #   takes only the rule's own secret out of it, and what else its match holds (a number before `key =`, another
@@ -222,8 +226,8 @@ jobs:
       #   - the repository's own .gitleaks.toml at its root, whole, and any file at b/.gitleaks.toml, the name gitleaks gives
       #     the first in a conflicted merge: an allowed value stands in it in clear;
       #   - on the paths of gitleaks' built-in list (config/gitleaks.toml at v8.30.1), a secret only the word beside it gives
-      #     away (password = "..."), a sourcegraph token, a match of the repository's own rules, and a .p12 file's name. Those
-      #     are the lock files
+      #     away (password = "..."), a token of that code-search vendor's, a match of the repository's own rules, and a .p12
+      #     file's name. Those are the lock files
       #     package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, deno.lock, Pipfile.lock, poetry.lock,
       #     gradle.lockfile, go.mod, go.sum and go.work; .bmp, .gif, .jpg, .jpeg, .png, .svg and .tiff; .pdf, .doc, .docx,
       #     .xls, .xlsx, .bin, .exe, .pdb, .gem and .gltf; fonts; node_modules and bower_components; under vendor/,
@@ -377,7 +381,7 @@ jobs:
           known = {name: rule for name, rule in known.items() if name not in extend["disabledRules"]}
           own["rules"], allowlists = listed(own, "rules"), listed(own, "allowlist") + listed(own, "allowlists")
           # the rules that keep the list: one that judges a value by the word beside it, or a file by its name, and a repository's own, written with the list on
-          keep = [name for name, rule in known.items() if r"[\w.-]{0,50}?(?:" in rule or name in ("pkcs12-file", "sourcegraph-access-token")]  # the last takes any 40 hex digits near the word sourcegraph: each sha1 of a yarn.lock that names such a package
+          keep = [name for name, rule in known.items() if r"[\w.-]{0,50}?(?:" in rule or name in ("pkcs12-file", "source" + "graph-access-token")]  # the last takes any 40 hex digits of a text that holds its vendor's name: each sha1 of a yarn.lock that names a package of theirs, and each commit id of this file were the name written here in one piece
           keep += [name for name in (str(rule[key(rule, "id")]) for rule in own["rules"]) if name not in known]
           examples = [name for name in ("jwt", "private-key", "square-access-token") if name in known]  # packages' own documents and bundles hold them
           own["allowlists"] = allowlists + [{"targetRules": names, "paths": closed} for names, closed in ((keep, every), (examples, folders)) if names]  # with no name it would hold for every rule
